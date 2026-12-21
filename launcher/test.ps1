@@ -60,6 +60,16 @@ function Attach($process) {   # wait for its window
   $script:p = $process; $script:h = $process.MainWindowHandle; $script:w = $A::FromHandle($script:h)
 }
 function Open-Launcher { Attach (Start-Process "$root\dist\Uncivilized.exe" -PassThru) }
+
+# The terminal command: both names must reach the game's own starter, whatever folder they are run from, and report whether the program is current. Nothing is started.
+$shims = Join-Path $env:TEMP "uncivilized-shims-$PID"; & "$root\install-command.ps1" -Dir $shims
+foreach ($n in 'uncivilized', 'monkey') {
+  $said = & cmd /c "cd /d %TEMP% && `"$shims\$n.cmd`" -Check" 2>&1 | Out-String
+  Check "the command `"$n`" reaches the game's starter ($($said.Trim()))" ($said -match 'up to date|needs a rebuild')
+}
+$old = Join-Path $shims 'old.cmd'; Set-Content $old "@call `"$root\monkey.cmd`" %*" -Encoding ascii   # what an earlier install left behind
+Check 'a command installed before the rename still works' ((& cmd /c "`"$old`" -Check" 2>&1 | Out-String) -match 'up to date|needs a rebuild')
+Remove-Item $shims -Recurse -Force -ErrorAction SilentlyContinue
 function Find($name) {   # the control, not the words next to it
   $all = $script:w.FindAll($T::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)))
   $control = $all | Where-Object { $_.Current.ControlType.ProgrammaticName -ne 'ControlType.Text' } | Select-Object -First 1

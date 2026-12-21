@@ -13,6 +13,7 @@
     "ledger": "node tools/verify/ledger.ts",
     "research": "node tools/verify/research.ts",
     "approve": "node tools/verify/lock.ts approve",
-    "analyze": "node tools/analyze.ts"
+    "analyze": "node tools/analyze.ts",
+    "budget": "node tools/budget.ts"
   }
 }

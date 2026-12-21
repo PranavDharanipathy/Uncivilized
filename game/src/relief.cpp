@@ -152,5 +152,5 @@ void buildReliefs() {
       const double du = (at(x + 1, y) - at(x - 1, y)) * N / 2, dv = (at(x, y + 1) - at(x, y - 1)) * N / 2; p[0] = pack(du / 48 * 0.5 + 0.5); p[1] = pack(dv / 48 * 0.5 + 0.5);
       p[2] = pack(at(x, y)); p[3] = pack(0.72 + (at(x, y) - b[y * N + x]) * 2.2); }
   });
-  for (auto& t : crew) t.join(); gfxReliefs(out, N);
+  for (auto& t : crew) t.join(); gfxReliefs(out, N); for (auto& o : out) std::vector<uint8_t>().swap(o);   // the card has them now
 }

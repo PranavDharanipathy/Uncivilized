@@ -1,5 +1,4 @@
 @echo off
-rem Starts Uncivilized, building it first if needed. Extra words are ignored.
-if not exist "%~dp0dist\Uncivilized.exe" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0build.ps1"
-if not exist "%~dp0dist\Uncivilized.exe" exit /b 1
-start "" "%~dp0dist\Uncivilized.exe"
+rem Starts Uncivilized, rebuilding it first when the sources are newer than the program. The work is in start.ps1. Extra words go to it (-Check starts nothing).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1" %*
+exit /b %errorlevel%

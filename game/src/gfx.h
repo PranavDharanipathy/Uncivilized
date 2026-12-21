@@ -13,7 +13,7 @@ using Microsoft::WRL::ComPtr;
 // ---------------------------------------------------------------- geometry
 struct Vtx { float p[3], n[3], uv[2], c[3], ex[4]; };
 struct Geo {
-  std::vector<Vtx> v; std::vector<uint32_t> i; ComPtr<ID3D11Buffer> vb, ib; UINT count = 0; float rad = 0;
+  std::vector<Vtx> v; std::vector<uint32_t> i; ComPtr<ID3D11Buffer> vb, ib; UINT count = 0; float rad = 0; bool wide = false;   /* wide: 32-bit indices */
   Geo& translate(double x, double y, double z); Geo& scale(double x, double y, double z); Geo& rotX(double a); Geo& rotY(double a); Geo& rotZ(double a);
   Geo& normals(); Geo& tint(const Color& c); Geo& append(const Geo& g); Geo& each(const std::function<void(Vtx&)>& f);
   void tri(uint32_t a, uint32_t b, uint32_t c) { i.push_back(a); i.push_back(b); i.push_back(c); }
@@ -62,7 +62,8 @@ struct Mat {
 };
 struct Inst { float m[12]; float c[4]; float aux[4]; };
 struct InstSet {
-  std::vector<Inst> d; int count = -1; bool dirty = true, dynamic = false; ComPtr<ID3D11Buffer> buf; size_t cap = 0; struct Cell { int first, n; V c; double r; };
+  std::vector<Inst> d; int count = -1; bool dirty = true, dynamic = false, lean = false;   /* lean: nothing reads d again once it is on the card */ ComPtr<ID3D11Buffer> buf;
+    size_t cap = 0; struct Cell { int first, n; V c; double r; };
     std::vector<Cell> cells;
   explicit InstSet(int n = 0) : d(n) { for (auto& i : d) { memset(&i, 0, sizeof i); i.c[0] = i.c[1] = i.c[2] = 1; } }
   void set(int i, const V& p, const Q& q, const V& s); void color(int i, const Color& c) { d[i].c[0] = (float)c.r; d[i].c[1] = (float)c.g; d[i].c[2] = (float)c.b; }
@@ -112,6 +113,9 @@ ID2D1DeviceContext* gfxBeginUI(); void gfxEndUI();
 ID2D1Bitmap1* gfxBlur();
 bool gfxPresent(bool vsync);
 std::vector<uint8_t> gfxReadback(int& w, int& h);
+void gfxWaste();                // fault: holds 64 MB on the card for nothing
+std::string gfxHeld();         // megabytes held on the card by purpose, as JSON
+double gfxVideoMemoryMB();   // what this process holds on the graphics card right now, as Windows counts it
 struct GfxCount { int draws = 0; double tris = 0; }; extern GfxCount gfxCount;   // what the last frame drew
 extern std::map<const Geo*, double> gfxTris; extern int gfxW, gfxH; extern double gfxDpr; extern std::string gfxAdapter;
 ID2D1Factory1* d2dFactory(); IDWriteFactory5* dwFactory(); IWICImagingFactory* wicFactory();

@@ -1,0 +1,16 @@
+{
+ "Low": {
+  "cardHeldMB": 184,
+  "cardMB": 228,
+  "heapMB": 150,
+  "memoryMB": 533,
+  "cpuMs": 1.13
+ },
+ "Ultra": {
+  "cardHeldMB": 368,
+  "cardMB": 492,
+  "heapMB": 149,
+  "memoryMB": 922,
+  "cpuMs": 1.74
+ }
+}

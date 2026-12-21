@@ -51,3 +51,13 @@ Files: physics/ledger.json, research/sources.json, tools/lab.test.ts, tools/pari
 The owner renamed the game to Uncivilized (2026-12-21): exe names, the tools package name and the paths in launcher/test.ps1, tools/driver.ts, parity.ts, reference.ts and stamp.ts change with it, nothing else. Added: a window check that the launcher has no field-of-view setting (the slider had been left there by mistake). Nothing loosened. Made by the agent.
 
 Files: launcher/test.ps1, package.json, tools/driver.ts, tools/parity.ts, tools/reference.ts, tools/verify/stamp.ts
+
+## 2026-12-21
+The terminal command: launcher/test.ps1 gains checks that the uncivilized and monkey commands (and one installed before the rename) reach the game's starter, which also reports whether the program is current. The earlier installed monkey command broke when monkey.cmd was renamed; this stops it recurring. Added only, nothing loosened. Made by the agent.
+
+Files: launcher/test.ps1
+
+## 2026-12-21
+The owner asked for a system that keeps the game light on processor, memory and video memory (2026-12-21). Added: two budget lab experiments and their ceilings (tools/verify/budget.json, new), tools/budget.ts and its npm script, three waste faults in sabotage.ts that each budget gate must catch. verify.ts now refuses a second full run and refuses to start while the game is open. Added and tightened only; nothing loosened. Made by the agent.
+
+Files: package.json, tools/budget.ts, tools/lab.test.ts, tools/verify/budget.json, tools/verify/sabotage.ts, tools/verify/verify.ts

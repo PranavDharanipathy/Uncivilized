@@ -46,6 +46,17 @@ The owner asked for texture that is three-dimensional, as in life, on everything
 coir, leaf veins. The shader (`carve`) follows the line of sight down into it, so that ridges hide what is behind them, and looks from there toward the sun, so that they cast shadows.
 Trunks are also cut into their outline. Give every new material `->carve(Relief::..., tiles per metre, depth in metres)`; never paint light and shade into a picture.
 
+## What it costs the machine
+The owner asked (2026-12-21) that the game and the work on it stay light on the processor, memory and video memory. Three things keep it so:
+- **It can see itself.** Every buffer and texture on the card is tagged by purpose when it is made (`holds` in `gfx.cpp`) and untagged when Direct3D destroys it, so
+  `probe held` is an exact tally: meshes, instances, targets, shadows, textures. `probe resources` adds memory and processor seconds.
+- **It has a budget** that only goes down: see "The budget" in `docs/verification.md`.
+- **Habits.** On the card a vertex is 48 bytes (normal as signed bytes, colour as half floats) and indices are 16 bits wherever they fit; main-memory copies are freed once
+  the card has them (meshes, relief layers, instance sets marked `lean`); in the background the game is paused and draws a few frames a second.
+
+Measured on the owner's PC in the rainforest, before and after the first pass: video memory 263 to 198 MB on Low and 512 to 427 MB on Ultra; committed memory 620 to 464 MB
+and 913 to 805 MB. Meshes are still the largest share of the card (134 to 168 MB): trees are baked per chunk instead of sharing one shape, and that is the next thing to cut.
+
 ## Known debt
 - Many older lines pack several statements. The budget in `architecture.json` measures it.
 - `player.cpp` includes `game.h` for the weather and rumble, which points upward. Passing those in would fix it.

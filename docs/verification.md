@@ -14,6 +14,13 @@ A test's own "pass" is only a claim. Five things stand behind it.
 Alongside these: the real launcher and game windows driven through UI Automation (`launcher/test.ps1`), parity with the original JavaScript, lab experiments against real formulas, a build stamp tying the executable to the sources, and the architecture,
 ledger and research checks.
 
+## The budget
+Two lab experiments ("... stays inside its memory, video-memory and processor budget", Low at 800x500 and Ultra at 1600x900) take the same tour into the rainforest and ask the
+game what it holds: video memory by purpose (`probe held`), memory and processor seconds (`probe resources`), and the processor time of its own code per tick (`probe cost`).
+Each figure must stay under its ceiling in `tools/verify/budget.json`. `npm run budget` shows them side by side; `-- --tighten` lowers the ceilings the game is now well
+under. A ceiling never goes up without the owner: that is loosening. Three faults (`waste_memory`, `waste_card`, `waste_time`) prove each gate fails when it should.
+The ceilings were measured on one PC and one graphics card; the tally of what the game itself asked for is exact, the rest depends on the driver.
+
 ## Kinds of evidence
 - **Player test** (`play.test.ts`): proves a person could do it.
 - **Lab experiment** (`lab.test.ts`, names start with `lab: `): proves a mechanism. Teleports and clock changes are allowed, so it never proves playability.

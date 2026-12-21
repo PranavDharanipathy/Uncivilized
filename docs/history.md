@@ -33,5 +33,8 @@
 | Water first came out milky: far too much light scattered back out of it | Look at every body of water, from above and below |
 | The launcher kept a field-of-view slider after the setting was removed from the game, and nothing checked it | The window test now checks it is gone. Remove a setting everywhere it is shown |
 | The game was renamed from Monkey Simulator to Uncivilized (owner, 2026-12-21) | Saves move from the old folder by themselves; the web version keeps its old name |
+| The `monkey` command stopped opening the app after the rename, because the installed launcher called a file that no longer existed | The installer now makes launchers for both names, each says what is missing instead of failing silently, `monkey.cmd` stays as a forwarder, build.ps1 re-points installed launchers, the starter rebuilds stale sources, and the window test checks all of it |
+| Two full pipeline runs started at once fought over temp files, and a launcher left open blocked the build: two 25-minute runs wasted | The pipeline refuses a second run and refuses to start while the game is open |
+| A comment added in the middle of a line swallowed the code after it, a sixth time (gfx.h) | In a packed line use `/* */`, never `//` |
 | Rapid jumps in render resolution, made every two seconds, looked like the picture re-drawing itself | The scaler now waits and moves in small steps |
 | The launcher was drawn by hand, so nothing in it behaved like Windows | `docs/app-design.md`; standard controls |

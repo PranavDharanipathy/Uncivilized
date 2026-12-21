@@ -158,7 +158,7 @@ void logf(const char* fmt, ...) {
 Fault FAULT = Fault::None;
 static const char* FAULT_NAMES[] = {"", "gravity", "no_rise", "no_pump", "no_drain", "no_break", "free_win", "warp", "flip",
   "look_drift", "climb_tilt", "no_mount", "stiff_vine", "no_drag", "no_canopy", "no_shelter", "steel_trees", "no_fall_harm", "full_moon", "no_drift", "no_hide", "no_heal",
-    "no_catch", "no_bar", "air_right", "no_brush", "eye_inside", "no_ripple"};
+    "no_catch", "no_bar", "air_right", "no_brush", "eye_inside", "no_ripple", "waste_memory", "waste_card", "waste_time"};
 bool setFault(const std::string& name) {
   for (int i = 1; i < (int)std::size(FAULT_NAMES); i++) if (name == FAULT_NAMES[i]) { FAULT = (Fault)i; return true; }
   return false;

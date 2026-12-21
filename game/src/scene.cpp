@@ -216,7 +216,7 @@ void buildSceneMeshes() {
   { uint32_t sd = 90210; const Rng rr = [&sd] { sd = sd * 1664525u + 1013904223u; return (sd >> 8) / 16777216.0; }; const int N = 160000; auto* S_ = new InstSet(N);
     S_->count = scatter(N, rr, [&](int i, double x, double z, double h) { if (fbm(x * 0.09 + 11, z * 0.09, 2) < -0.12 + rr() * 0.35) return false; double s = 0.18 + rr() * 0.3;
       S_->set(i, {x, h - 0.03, z}, q.setXYZ(0, rr() * TAU, 0), {s * 1.25, s, s * 1.25}); double v = 0.78 + rr() * 0.4; S_->color(i, {v, v, v * 0.92}); return true; });
-      Node* n = instNode(grassG, grassM, S_, false, 1.2); n->minQuality = 2; lod(n, grassTuft(1), 12, 110); }
+      S_->lean = true; Node* n = instNode(grassG, grassM, S_, false, 1.2); n->minQuality = 2; lod(n, grassTuft(1), 12, 110); }
   { auto* S_ = new InstSet; S_->d = std::move(links); S_->count = (int)S_->d.size(); Node* n = instNode(barkNear, linkMat(), S_, true, 1.4); n->farGeo = barkGeo; n->lodDist = 6; }
   // rushes where the land meets fresh water
   { Dice d(4242); std::vector<Inst> reeds; Q qr; auto edge = [&](double x, double z) { const Water w = waterInfo(x, z); const double gh = H(x, z);

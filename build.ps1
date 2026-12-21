@@ -33,4 +33,6 @@ if ($Assets -or -not (Test-Path "$root\assets\icon.ico")) {
 if (-not $GameOnly) { & "$root\launcher\build.ps1" -Roslyn "$vs\MSBuild\Current\Bin\Roslyn\csc.exe" }
 Remove-Item "$dist\*.exp", "$dist\*.lib" -ErrorAction SilentlyContinue
 if (Get-Command node -ErrorAction SilentlyContinue) { node "$root\tools\verify\stamp.ts"; if ($LASTEXITCODE) { throw 'stamp failed' } }   # ties this exe to these sources
+Remove-Item "$dist\MonkeyGame.exe", "$dist\MonkeySimulator.exe" -ErrorAction SilentlyContinue   # the old names
+& "$root\install-command.ps1" -Refresh   # keeps an installed command pointing here
 Write-Host "== done: $dist"

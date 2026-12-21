@@ -160,7 +160,7 @@ void ev(const char* type, const std::string& what = "", const std::string& kind 
 
 // ---- deliberate sabotage (--fault <name>): proves that the checks notice a broken game. Never active in normal play.
 enum class Fault { None, Gravity, NoRise, NoPump, NoDrain, NoBreak, FreeWin, Warp, Flip, LookDrift, ClimbTilt, NoMount, StiffVine, NoDrag,
-  NoCanopy, NoShelter, SteelTrees, NoFallHarm, FullMoon, NoDrift, NoHide, NoHeal, NoCatch, NoBar, AirRight, NoBrush, EyeInside, NoRipple };
+  NoCanopy, NoShelter, SteelTrees, NoFallHarm, FullMoon, NoDrift, NoHide, NoHeal, NoCatch, NoBar, AirRight, NoBrush, EyeInside, NoRipple, WasteMemory, WasteCard, WasteTime };
 extern Fault FAULT;
 bool setFault(const std::string& name);
 const char* faultName();

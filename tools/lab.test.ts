@@ -220,6 +220,30 @@ await experiment('lab: leaves give way, and the branch that carries them moves',
   const moved = await fall(); assert.ok(moved > 0.01, `the branch moved only ${(moved * 100).toFixed(1)} cm as the body fell through its leaves`);
 });
 
+// ---- What the game costs the machine. The same tour on fixed settings, measured by the game itself (probe resources, held, cost) and held to the ceilings in
+// tools/verify/budget.json. Ceilings only ever go down (npm run budget -- --tighten); raising one is loosening a check and needs the owner.
+const BUDGET_FILE = path.join(root, 'tools', 'verify', 'budget.json'), measuredBudget: Record<string, Record<string, number>> = {};
+async function budget(label: string, quality: string, size: string) {
+  await test(`lab: ${label} graphics stays inside its memory, video-memory and processor budget`, { timeout: 180_000 }, async () => {
+    const g = await Lab.open({ size });
+    try {
+      // deep in the rainforest
+      g.send(`set quality ${quality}`); await g.step(30); g.send('start free'); await g.step(120); g.send('teleport -740 -999 -362 0'); await g.step(240);
+      let cpu = Infinity; for (let k = 0; k < 3; k++) { await g.probe('cost'); await g.step(120); const c = await g.probe('cost'); cpu = Math.min(cpu, c.sim + c.wild + c.draw); }
+      const held = await g.probe('held'), r = await g.probe('resources');
+      const m = { cardHeldMB: Object.values(held as Record<string, number>).reduce((a, b) => a + b, 0), cardMB: r.vram, heapMB: r.heap, memoryMB: r.ram, cpuMs: cpu };
+      measuredBudget[label] = m; fs.mkdirSync(path.join(root, 'reports'), { recursive: true });
+      const file = path.join(root, 'reports', 'budget.json'), all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+      all[label] = m; fs.writeFileSync(file, JSON.stringify(all, null, 1));
+      const limits = (fs.existsSync(BUDGET_FILE) ? JSON.parse(fs.readFileSync(BUDGET_FILE, 'utf8')) : {})[label];
+      assert.ok(limits, `no budget for ${label}: run npm run budget -- --tighten`);
+      for (const [k, v] of Object.entries(m)) assert.ok(v <= limits[k], `${label} ${k}: ${v.toFixed(2)} is over its budget of ${limits[k]}`);
+    } finally { await g.close(); }
+  });
+}
+await budget('Low', 'low', '800x500');
+await budget('Ultra', 'ultra', '1600x900');
+
 fs.mkdirSync(path.join(root, 'reports'), { recursive: true });
 fs.writeFileSync(path.join(root, 'reports', 'physics.json'), JSON.stringify(results, null, 1));
 for (const r of results) console.log(`${r.name.padEnd(22)} measured ${r.measured.toFixed(4)} ${r.unit}, theory ${r.expected.toFixed(4)}, off by ${(r.error * 100).toFixed(2)}%`);

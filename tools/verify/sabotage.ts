@@ -34,6 +34,9 @@ const CASES: [fault: string, file: string, test: string, breaks: string][] = [
   ['eye_inside', 'lab.test.ts', 'lab: the eye is never inside its own body', 'the eye can sink into the body'],
   ['no_ripple', 'lab.test.ts', 'lab: ripples spread across water at the speed of the waves', 'water never ripples'],
   ['no_brush', 'lab.test.ts', 'lab: leaves give way, and the branch that carries them moves', 'leaves and twigs are rigid'],
+  ['waste_memory', 'lab.test.ts', 'lab: Low graphics stays inside its memory, video-memory and processor budget', '96 MB of memory is held for nothing'],
+  ['waste_card', 'lab.test.ts', 'lab: Low graphics stays inside its memory, video-memory and processor budget', '64 MB of video memory is held for nothing'],
+  ['waste_time', 'lab.test.ts', 'lab: Low graphics stays inside its memory, video-memory and processor budget', 'every frame wastes 12 ms of processor time'],
   ['climb_tilt', 'lab.test.ts', 'lab: a climber never gets stuck below the top of a tree', 'the body drags the view off the trunk while climbing (a bug the owner found)'],
 ];
 export function sabotage(): Finding[] {

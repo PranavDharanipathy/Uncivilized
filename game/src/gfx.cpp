@@ -1,5 +1,6 @@
 #include "gfx.h"
 #include <d3d11_4.h>
+#include <DirectXPackedVector.h>
 #include "shaders.gen.h"
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -10,6 +11,7 @@
 
 Node scene; std::vector<PointSet*> pointSets; PointSet rainLines; double rainOpacity = 0; FrameParams FP;
 int gfxW = 1, gfxH = 1; double gfxDpr = 1; std::string gfxAdapter; Tex* texArt = nullptr;
+
 static ComPtr<ID3D11Device> dev; static ComPtr<ID3D11DeviceContext> ctx; static ComPtr<IDXGISwapChain1> swap; static ComPtr<ID2D1Device> d2dDev;
   static ComPtr<ID2D1DeviceContext> d2dCtx;
 static bool tearing = false; static int Qual = 2, samples = 4; static double rScale = 1; static int rw = 1, rh = 1;
@@ -36,16 +38,42 @@ static void fm(float* d, const M4& m) { for (int k = 0; k < 16; k++) d[k] = (flo
 static void chk(HRESULT hr, const char* what) { if (FAILED(hr)) { char b[256]; HRESULT rr = dev ? dev->GetDeviceRemovedReason() : 0;
   snprintf(b, sizeof b, "%s failed (0x%08X, device 0x%08X)", what, (unsigned)hr, (unsigned)rr); logf("%s", b); throw std::runtime_error(b); } }
 
-static ComPtr<ID3D11Buffer> makeBuf(const void* d, size_t bytes, UINT bind, bool dyn) {
+// ---- what is held on the graphics card, by purpose. Each resource carries a tag that takes its bytes off again when Direct3D destroys it.
+enum Held { HMesh, HInst, HTarget, HShadow, HTexture, HOther, HN }; static const char* const HELD[] = {"meshes", "instances", "targets", "shadows", "textures", "other"};
+static std::atomic<long long> held[HN];
+struct HeldTag final : IUnknown { std::atomic<ULONG> n{1}; int kind; long long bytes; HeldTag(int k, long long b) : kind(k), bytes(b) { held[k] += b; }
+  ULONG STDMETHODCALLTYPE AddRef() override { return ++n; } ULONG STDMETHODCALLTYPE Release() override { const ULONG r = --n; if (!r) { held[kind] -= bytes; delete this; }
+    return r; }
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** o) override { if (id == __uuidof(IUnknown)) { *o = this; AddRef(); return S_OK; } *o = nullptr; return E_NOINTERFACE;
+    } };
+static const GUID HELD_ID = {0x6f1d2c3a, 0x51b7, 0x4e0c, {0x9a, 0x33, 0x1c, 0x5e, 0x77, 0x02, 0xd4, 0x19}};
+static void holds(ID3D11Buffer* b, int kind) { D3D11_BUFFER_DESC d; b->GetDesc(&d); HeldTag* t = new HeldTag(kind, d.ByteWidth); b->SetPrivateDataInterface(HELD_ID, t);
+  t->Release(); }
+static void holds(ID3D11Texture2D* x, int kind) {   // every one here is 4 bytes a texel; mip chains add a third
+  D3D11_TEXTURE2D_DESC d; x->GetDesc(&d); const long long top = 4LL * d.Width * d.Height * d.ArraySize * d.SampleDesc.Count;
+    HeldTag* t = new HeldTag(kind, d.MipLevels == 1 ? top : top * 4 / 3);
+  x->SetPrivateDataInterface(HELD_ID, t); t->Release(); }
+std::string gfxHeld() { std::string s = "{"; char b[64]; for (int k = 0; k < HN; k++) { snprintf(b, sizeof b, "%s\"%s\":%.1f", k ? "," : "", HELD[k], held[k] / 1048576.0); s += b;
+  } return s + "}"; }
+static ComPtr<ID3D11Buffer> makeBuf(const void* d, size_t bytes, UINT bind, bool dyn, int kind = HInst) {
   D3D11_BUFFER_DESC bd{}; bd.ByteWidth = (UINT)bytes; bd.BindFlags = bind; bd.Usage = dyn ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_IMMUTABLE;
     bd.CPUAccessFlags = dyn ? D3D11_CPU_ACCESS_WRITE : 0; D3D11_SUBRESOURCE_DATA sd{d}; ComPtr<ID3D11Buffer> b; chk(dev->CreateBuffer(&bd, d ? &sd : nullptr, &b), "CreateBuffer");
-    return b;
+    holds(b.Get(), bind == D3D11_BIND_CONSTANT_BUFFER ? HOther : kind); return b;
 }
 static void mapWrite(ID3D11Buffer* b, const void* d, size_t n) { D3D11_MAPPED_SUBRESOURCE m; if (SUCCEEDED(ctx->Map(b, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
   memcpy(m.pData, d, n); ctx->Unmap(b, 0); } }
+struct CardV { float p[3]; int8_t n[4]; float uv[2]; uint16_t c[4]; float ex[4]; };   // a vertex as the card stores it
 void Geo::upload() {
   if (vb) return; count = (UINT)i.size(); for (auto& q : v) rad = std::max(rad, (float)sqrt(q.p[0] * q.p[0] + q.p[1] * q.p[1] + q.p[2] * q.p[2]));
-  vb = makeBuf(v.data(), v.size() * sizeof(Vtx), D3D11_BIND_VERTEX_BUFFER, false); ib = makeBuf(i.data(), i.size() * 4, D3D11_BIND_INDEX_BUFFER, false); v.clear();
+  // On the card a vertex is 48 bytes, not 60: the normal as four signed bytes (a quarter of a degree) and the colour as half floats. Indices are 16 bits wherever they fit.
+  std::vector<CardV> cv(v.size()); for (size_t k = 0; k < v.size(); k++) { const Vtx& q = v[k]; CardV& o = cv[k]; memcpy(o.p, q.p, 12); memcpy(o.uv, q.uv, 8);
+    memcpy(o.ex, q.ex, 16);
+    const float big = std::max({1.0f, fabsf(q.n[0]), fabsf(q.n[1]), fabsf(q.n[2])}); for (int a = 0; a < 3; a++) { o.n[a] = (int8_t)lroundf(q.n[a] / big * 127);
+      o.c[a] = DirectX::PackedVector::XMConvertFloatToHalf(q.c[a]); } o.n[3] = 0; o.c[3] = 0; }
+  vb = makeBuf(cv.data(), cv.size() * sizeof(CardV), D3D11_BIND_VERTEX_BUFFER, false, HMesh); wide = v.size() > 65536;
+  if (wide) ib = makeBuf(i.data(), i.size() * 4, D3D11_BIND_INDEX_BUFFER, false, HMesh);
+    else { std::vector<uint16_t> s(i.begin(), i.end()); ib = makeBuf(s.data(), s.size() * 2, D3D11_BIND_INDEX_BUFFER, false, HMesh); }
+  v.clear();
     v.shrink_to_fit(); i.clear(); i.shrink_to_fit();
 }
 static ID3D11ShaderResourceView* texSrv(Tex* t) {
@@ -57,23 +85,25 @@ static ID3D11ShaderResourceView* texSrv(Tex* t) {
   for (size_t k = 0; k < mips.size(); k++) sd.push_back({mips[k].data(), (UINT)ws[k] * 4, 0});
   D3D11_TEXTURE2D_DESC td{}; td.Width = t->w; td.Height = t->h; td.MipLevels = (UINT)mips.size(); td.ArraySize = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-  ComPtr<ID3D11Texture2D> x; chk(dev->CreateTexture2D(&td, sd.data(), &x), "CreateTexture2D"); chk(dev->CreateShaderResourceView(x.Get(), nullptr, &slot), "SRV");
+  ComPtr<ID3D11Texture2D> x; chk(dev->CreateTexture2D(&td, sd.data(), &x), "CreateTexture2D"); holds(x.Get(), HTexture);
+    chk(dev->CreateShaderResourceView(x.Get(), nullptr, &slot), "SRV");
     return slot.Get();
 }
 static Target makeTarget(int w, int h, DXGI_FORMAT f, int smp = 1, int mips = 1) {
   Target t; t.w = std::max(w, 1); t.h = std::max(h, 1); D3D11_TEXTURE2D_DESC td{}; td.Width = t.w; td.Height = t.h; td.MipLevels = mips; td.ArraySize = 1; td.Format = f;
     td.SampleDesc.Count = smp; td.BindFlags = D3D11_BIND_RENDER_TARGET | (smp == 1 ? D3D11_BIND_SHADER_RESOURCE : 0);
     td.MiscFlags = mips != 1 ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
-  chk(dev->CreateTexture2D(&td, nullptr, &t.tex), "target"); chk(dev->CreateRenderTargetView(t.tex.Get(), nullptr, &t.rtv), "rtv");
+  chk(dev->CreateTexture2D(&td, nullptr, &t.tex), "target"); holds(t.tex.Get(), HTarget); chk(dev->CreateRenderTargetView(t.tex.Get(), nullptr, &t.rtv), "rtv");
     if (smp == 1) chk(dev->CreateShaderResourceView(t.tex.Get(), nullptr, &t.srv), "srv"); return t;
 }
+void gfxWaste() { static Target t = makeTarget(4096, 4096, DXGI_FORMAT_R8G8B8A8_UNORM); }
 static void makeSceneTargets() {
   rw = std::max(16, (int)(gfxW * rScale + 0.5)); rh = std::max(16, (int)(gfxH * rScale + 0.5)); samples = Qual >= 1 ? 4 : 2; if (Qual == 2 && (double)rw * rh > 6.5e6) samples = 4;
   for (UINT q = 0; samples > 1; samples /= 2) if (SUCCEEDED(dev->CheckMultisampleQualityLevels(DXGI_FORMAT_R8G8B8A8_UNORM, samples, &q)) && q > 0) break;
   msColor = {}; color = {}; fx = {}; depthR = {}; msDepth.Reset(); dsv.Reset(); depthSrv.Reset();
   msColor = makeTarget(rw, rh, DXGI_FORMAT_R8G8B8A8_UNORM, samples); color = makeTarget(rw, rh, DXGI_FORMAT_R8G8B8A8_UNORM, 1, 0);
   D3D11_TEXTURE2D_DESC td{}; td.Width = rw; td.Height = rh; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_R32_TYPELESS; td.SampleDesc.Count = samples;
-    td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE; chk(dev->CreateTexture2D(&td, nullptr, &msDepth), "depth");
+    td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE; chk(dev->CreateTexture2D(&td, nullptr, &msDepth), "depth"); holds(msDepth.Get(), HTarget);
   D3D11_DEPTH_STENCIL_VIEW_DESC dd{}; dd.Format = DXGI_FORMAT_D32_FLOAT; dd.ViewDimension = samples > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
     chk(dev->CreateDepthStencilView(msDepth.Get(), &dd, &dsv), "dsv");
   D3D11_SHADER_RESOURCE_VIEW_DESC sd{}; sd.Format = DXGI_FORMAT_R32_FLOAT; sd.ViewDimension = samples > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
@@ -94,7 +124,7 @@ static void makeShadows() {
   for (int k = 0; k < 2; k++) {
     int sz = Qual == 0 ? 0 : k == 0 ? (Qual == 2 ? 4096 : 2048) : Qual == 2 ? 2048 : 0; shd[k] = {}; shd[k].size = sz; if (!sz) continue;
     D3D11_TEXTURE2D_DESC td{}; td.Width = td.Height = sz; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R32_TYPELESS; td.SampleDesc.Count = 1;
-      td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE; chk(dev->CreateTexture2D(&td, nullptr, &shd[k].tex), "shadow");
+      td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE; chk(dev->CreateTexture2D(&td, nullptr, &shd[k].tex), "shadow"); holds(shd[k].tex.Get(), HShadow);
     D3D11_DEPTH_STENCIL_VIEW_DESC dd{}; dd.Format = DXGI_FORMAT_D32_FLOAT; dd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
       chk(dev->CreateDepthStencilView(shd[k].tex.Get(), &dd, &shd[k].dsv), "shadow dsv"); D3D11_SHADER_RESOURCE_VIEW_DESC sd{}; sd.Format = DXGI_FORMAT_R32_FLOAT;
       sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1; chk(dev->CreateShaderResourceView(shd[k].tex.Get(), &sd, &shd[k].srv), "shadow srv");
@@ -127,7 +157,7 @@ void gfxRipples(const std::vector<float>& h, int n) {
   if (!dev) return;
   if (!ripTex) { D3D11_TEXTURE2D_DESC td{}; td.Width = td.Height = n; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R32_FLOAT; td.SampleDesc.Count = 1;
     td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    chk(dev->CreateTexture2D(&td, nullptr, &ripTex), "ripples"); chk(dev->CreateShaderResourceView(ripTex.Get(), nullptr, &ripSrv), "ripples"); }
+    chk(dev->CreateTexture2D(&td, nullptr, &ripTex), "ripples"); holds(ripTex.Get(), HTexture); chk(dev->CreateShaderResourceView(ripTex.Get(), nullptr, &ripSrv), "ripples"); }
   ctx->UpdateSubresource(ripTex.Get(), 0, nullptr, h.data(), n * 4, 0);
 }
 void gfxReliefs(const std::vector<std::vector<uint8_t>>& layers, int size) {
@@ -145,7 +175,7 @@ void gfxReliefs(const std::vector<std::vector<uint8_t>>& layers, int size) {
   }
   D3D11_TEXTURE2D_DESC td{}; td.Width = td.Height = size; td.MipLevels = levels; td.ArraySize = (UINT)layers.size(); td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE;
-  td.BindFlags = D3D11_BIND_SHADER_RESOURCE; ComPtr<ID3D11Texture2D> t; chk(dev->CreateTexture2D(&td, sd.data(), &t), "reliefs");
+  td.BindFlags = D3D11_BIND_SHADER_RESOURCE; ComPtr<ID3D11Texture2D> t; chk(dev->CreateTexture2D(&td, sd.data(), &t), "reliefs"); holds(t.Get(), HTexture);
     chk(dev->CreateShaderResourceView(t.Get(), nullptr, &reliefSrv), "reliefs");
 }
 void gfxFlex(const std::vector<float>& all, std::vector<std::pair<int, int>>& changed) {
@@ -153,7 +183,8 @@ void gfxFlex(const std::vector<float>& all, std::vector<std::pair<int, int>>& ch
   if (all.size() > flexCap) {
     flexCap = all.size() * 2; std::vector<float> d = all; d.resize(flexCap, 0); D3D11_BUFFER_DESC bd{}; bd.ByteWidth = (UINT)(flexCap * 4);
       bd.BindFlags = D3D11_BIND_SHADER_RESOURCE; const D3D11_SUBRESOURCE_DATA sd{d.data()};
-    flexBuf.Reset(); flexSrv.Reset(); chk(dev->CreateBuffer(&bd, &sd, &flexBuf), "flex"); D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; vd.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    flexBuf.Reset(); flexSrv.Reset(); chk(dev->CreateBuffer(&bd, &sd, &flexBuf), "flex"); holds(flexBuf.Get(), HOther); D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+      vd.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
       vd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; vd.Buffer.NumElements = (UINT)(flexCap / 4);
     chk(dev->CreateShaderResourceView(flexBuf.Get(), &vd, &flexSrv), "flex view");
   } else for (auto [first, n] : changed) { const D3D11_BOX b{(UINT)first * 32, 0, 0, (UINT)(first + n) * 32, 1, 1};
@@ -182,8 +213,9 @@ void gfxInit(HWND hwnd, int w, int h, int quality) {
     PS(PostFx, PS_PostFx); PS(Down, PS_Down); PS(BlurH, PS_BlurH); PS(BlurV, PS_BlurV);
   const auto F3 = DXGI_FORMAT_R32G32B32_FLOAT, F4 = DXGI_FORMAT_R32G32B32A32_FLOAT, F2 = DXGI_FORMAT_R32G32_FLOAT, F1 = DXGI_FORMAT_R32_FLOAT;
     const auto VD = D3D11_INPUT_PER_VERTEX_DATA, ID = D3D11_INPUT_PER_INSTANCE_DATA;
-  D3D11_INPUT_ELEMENT_DESC im[] = {{"POSITION", 0, F3, 0, 0, VD, 0}, {"NORMAL", 0, F3, 0, 12, VD, 0}, {"TEXCOORD", 0, F2, 0, 24, VD, 0}, {"COLOR", 0, F3, 0, 32, VD, 0},
-    {"TEXCOORD", 1, F4, 0, 44, VD, 0}, {"I", 0, F4, 1, 0, ID, 1}, {"I", 1, F4, 1, 16, ID, 1}, {"I", 2, F4, 1, 32, ID, 1}, {"I", 3, F4, 1, 48, ID, 1}, {"I", 4, F4, 1, 64, ID, 1}};
+  D3D11_INPUT_ELEMENT_DESC im[] = {{"POSITION", 0, F3, 0, 0, VD, 0}, {"NORMAL", 0, DXGI_FORMAT_R8G8B8A8_SNORM, 0, 12, VD, 0}, {"TEXCOORD", 0, F2, 0, 16, VD, 0},
+    {"COLOR", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, 0, 24, VD, 0}, {"TEXCOORD", 1, F4, 0, 32, VD, 0}, {"I", 0, F4, 1, 0, ID, 1}, {"I", 1, F4, 1, 16, ID, 1}, {"I", 2, F4, 1, 32, ID,
+      1}, {"I", 3, F4, 1, 48, ID, 1}, {"I", 4, F4, 1, 64, ID, 1}};
   chk(dev->CreateInputLayout(im, 10, g_VS_Mesh, sizeof g_VS_Mesh, &ilMesh), "layout"); D3D11_INPUT_ELEMENT_DESC ip[] = {{"POSITION", 0, F3, 0, 0, ID, 1}, {"PSIZE", 0, F1, 0, 12,
     ID, 1}, {"COLOR", 0, F4, 0, 16, ID, 1}}; chk(dev->CreateInputLayout(ip, 3, g_VS_Points, sizeof g_VS_Points, &ilPoint), "layout"); for (auto& e : ip) { e.InputSlotClass = VD;
     e.InstanceDataStepRate = 0; } chk(dev->CreateInputLayout(ip, 3, g_VS_Line, sizeof g_VS_Line, &ilLine), "layout");
@@ -248,11 +280,12 @@ GfxCount gfxCount; std::map<const Geo*, double> gfxTris;
 static const Geo* drawing = nullptr; static void counted(UINT idx, UINT inst, UINT first) { gfxCount.draws++; gfxCount.tris += idx / 3.0 * inst;
   gfxTris[drawing] += idx / 3.0 * inst; ctx->DrawIndexedInstanced(idx, inst, 0, 0, first); }
 static void drawNode(Node* n, const Frustum& fr, int shadow = -1) {   // shadow: which shadow map is being drawn, or -1
-  Geo& g = *n->geo; g.upload(); UINT st[2] = {sizeof(Vtx), sizeof(Inst)}, of[2] = {0, 0}; ID3D11Buffer* vb[2] = {g.vb.Get(), nullptr};
-    ctx->IASetIndexBuffer(g.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
+  Geo& g = *n->geo; g.upload(); UINT st[2] = {sizeof(CardV), sizeof(Inst)}, of[2] = {0, 0}; ID3D11Buffer* vb[2] = {g.vb.Get(), nullptr};
+    ctx->IASetIndexBuffer(g.ib.Get(), g.wide ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
   if (InstSet* s = n->inst) {
     int cnt = s->count < 0 ? (int)s->d.size() : s->count; if (!cnt) return; if (s->buf && s->dynamic && s->cap < s->d.size()) s->buf.Reset(); if (!s->buf) { s->cap = s->d.size();
-      s->buf = makeBuf(s->dynamic ? nullptr : s->d.data(), s->d.size() * sizeof(Inst), D3D11_BIND_VERTEX_BUFFER, s->dynamic); s->dirty = s->dynamic; }
+      s->buf = makeBuf(s->dynamic ? nullptr : s->d.data(), s->d.size() * sizeof(Inst), D3D11_BIND_VERTEX_BUFFER, s->dynamic); s->dirty = s->dynamic;
+      if (s->lean && !s->dynamic) { s->count = cnt; std::vector<Inst>().swap(s->d); } }
       if (s->dirty && s->dynamic) { mapWrite(s->buf.Get(), s->d.data(), cnt * sizeof(Inst)); s->dirty = false; }
     vb[1] = s->buf.Get(); ctx->IASetVertexBuffers(0, 2, vb, st, of); if (s->cells.empty()) { drawing = &g; counted(g.count, cnt, 0); return; }
     // close cells use the detailed shape, the rest the simple one
@@ -265,9 +298,10 @@ static void drawNode(Node* n, const Frustum& fr, int shadow = -1) {   // shadow:
       farD = Qual == 0 ? n->farDist * 0.6 : n->farDist; auto away = [](const InstSet::Cell& c) { return c.c.distanceTo(FP.camPos) - c.r; };
     const double fineD = shadow < 0 ? nearD : shadow == 0 ? 5.0 : -1.0; if (shadow <= 0) runs(g.count, [&](auto& c) { return away(c) < fineD; });
       /* a shadow does not need every leaf */ Geo& fg = *n->farGeo; fg.upload(); ID3D11Buffer* fb[2] = {fg.vb.Get(), s->buf.Get()}; ctx->IASetVertexBuffers(0, 2, fb, st, of);
-      ctx->IASetIndexBuffer(fg.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
+      ctx->IASetIndexBuffer(fg.ib.Get(), fg.wide ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
     drawing = &fg; runs(fg.count, [&](auto& c) { const double d = away(c); return d >= fineD && d < farD && d < (shadow > 0 ? 30.0 : vastD); }); if (!n->vastGeo) return;
-    Geo& hg = *n->vastGeo; hg.upload(); fb[0] = hg.vb.Get(); ctx->IASetVertexBuffers(0, 2, fb, st, of); ctx->IASetIndexBuffer(hg.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
+    Geo& hg = *n->vastGeo; hg.upload(); fb[0] = hg.vb.Get(); ctx->IASetVertexBuffers(0, 2, fb, st, of);
+      ctx->IASetIndexBuffer(hg.ib.Get(), hg.wide ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
     drawing = &hg; runs(hg.count, [&](auto& c) { const double d = away(c); return d >= (shadow > 0 ? 30.0 : vastD) && d < farD; });
   } else {
     double sc = 0; for (int c = 0; c < 3; c++) sc = std::max(sc, V{n->world.e[c * 4], n->world.e[c * 4 + 1], n->world.e[c * 4 + 2]}.length());
@@ -388,4 +422,10 @@ std::vector<uint8_t> gfxReadback(int& w, int& h) {
     D3D11_MAPPED_SUBRESOURCE m; chk(ctx->Map(t.Get(), 0, D3D11_MAP_READ, 0, &m), "map"); std::vector<uint8_t> o(w * h * 4);
   for (int y = 0; y < h; y++) { const uint8_t* s = (uint8_t*)m.pData + y * m.RowPitch; for (int x = 0; x < w; x++) { uint8_t* d = &o[(y * w + x) * 4]; d[0] = s[x * 4 + 2];
     d[1] = s[x * 4 + 1]; d[2] = s[x * 4]; d[3] = 255; } } ctx->Unmap(t.Get(), 0); return o;
+}
+
+double gfxVideoMemoryMB() {   // local segment: memory on the card itself (or the share of main memory an integrated chip uses as its own)
+  ComPtr<IDXGIDevice> dx; ComPtr<IDXGIAdapter> ad; ComPtr<IDXGIAdapter3> a3; DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+  if (!dev || FAILED(dev.As(&dx)) || FAILED(dx->GetAdapter(&ad)) || FAILED(ad.As(&a3)) || FAILED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) return -1;
+  return info.CurrentUsage / 1048576.0;
 }

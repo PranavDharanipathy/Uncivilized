@@ -6,6 +6,7 @@
 #include "land.h"
 #include "resource.h"
 #include "wild.h"
+#include <psapi.h>
 #include <shellapi.h>
 #include <windowsx.h>
 #include <atomic>
@@ -179,7 +180,9 @@ static void frame(double dt) {
     ringNodes[i]->q.multiply(r.setFromAxisAngle({0, 0, 1}, t * 0.5 + i)); }
   beacon->visible = screenName == "game" && game.objPos && !freeCam && game.mode != "free" && game.mode != "survival"; if (beacon->visible) { beacon->pos = *game.objPos;
     beacon->pos.y -= 0.2; beaconRing->scale.setScalar(1 + sin(t * 3) * 0.15); } syncVineMesh(camPos); if (freeCam) bodyNode->visible = false;
-  FP.camPos = camPos; FP.camQ = camQ; FP.time = t; FP.shadowCenter = screenName == "game" && !freeCam ? P.x : camPos; { Cost c_(2); gfxScene(!freeCam); }
+  FP.camPos = camPos; FP.camQ = camQ; FP.time = t; FP.shadowCenter = screenName == "game" && !freeCam ? P.x : camPos; { Cost c_(2); gfxScene(!freeCam);
+    if (FAULT == Fault::WasteMemory) { static const std::vector<char> w(96 << 20, 1); } else if (FAULT == Fault::WasteCard) gfxWaste();
+    else if (FAULT == Fault::WasteTime) for (const double t0 = nowS(); nowS() - t0 < 0.012;) {} }
     if (!freeCam) uiDraw(dt, t, fps); frameN++;
 }
 static void adaptRes(double dt, double budget) {   // keep the frame rate up by lowering the internal resolution when the GPU falls behind
@@ -218,6 +221,14 @@ static std::string probe(std::istringstream& is) {
     gfxCount.tris / 1e6, top[0] / 1e6, idx[0] / 3, top[1] / 1e6, idx[1] / 3, top[2] / 1e6, idx[2] / 3, top[3] / 1e6, idx[3] / 3, top[4] / 1e6, idx[4] / 3); }
   else if (what == "bush") { double bd = 1e9; for (auto& q : BUSHES) { const double d = q.p.distanceTo(P.x); if (q.r > 0.9 && q.kind < 2 && d < bd) { bd = d;
     snprintf(b, sizeof b, "{\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"r\":%.3f}", q.p.x, q.p.y, q.p.z, q.r); } } }
+  else if (what == "resources") {   // what the program costs the machine: processor seconds so far, memory, video memory
+    FILETIME c, e, k, u; GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u); PROCESS_MEMORY_COUNTERS_EX m{sizeof m};
+    K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&m, sizeof m); auto secs = [](const FILETIME& f) {
+      return ((uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime) / 1e7; };
+    HEAP_SUMMARY hs{sizeof hs}; HeapSummary(GetProcessHeap(), 0, &hs);   // heap: what the game's own code has allocated; ram: everything committed, drivers included
+    snprintf(b, sizeof b, "{\"cpu\":%.3f,\"ram\":%.1f,\"set\":%.1f,\"heap\":%.1f,\"vram\":%.1f}", secs(k) + secs(u), m.PrivateUsage / 1048576.0, m.WorkingSetSize / 1048576.0,
+      hs.cbAllocated / 1048576.0, gfxVideoMemoryMB()); }
+  else if (what == "held") snprintf(b, sizeof b, "%s", gfxHeld().c_str());
   else if (what == "cost") { const double n = std::max(1.0, (double)frameMs.size()); snprintf(b, sizeof b, "{\"sim\":%.2f,\"wild\":%.2f,\"draw\":%.2f}", costMs[0] / n,
     costMs[1] / n, costMs[2] / n); costMs[0] = costMs[1] = costMs[2] = 0; }
   else if (what == "frames") { std::vector<float> f = frameMs; frameMs.clear(); std::sort(f.begin(), f.end()); const size_t n = f.size(); double s = 0; for (float v : f) s += v;
@@ -355,7 +366,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     DEVMODEW dm{}; dm.dmSize = sizeof dm; EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm); const double budget = dm.dmDisplayFrequency > 59 ? 42 : 30;
     if (driven) rc = driveLoop(); else { last = nowS(); while (!quitRequested) { pump(); if (IsIconic(hwnd)) { Sleep(50); last = nowS(); continue; } if (displayChanged) {
       displayChanged = false; applyFullscreen(S.fullscreen); } setCapture(focused && screenName == "game"); double n = nowS(), dt = std::min(0.1, n - last); last = n;
-      fps += (1 / std::max(dt, 1e-3) - fps) * 0.05; frame(dt); bool vis = gfxPresent(S.vsync); adaptRes(dt, budget); if (!vis || !focused) Sleep(12); } }
+      fps += (1 / std::max(dt, 1e-3) - fps) * 0.05; frame(dt); bool vis = gfxPresent(S.vsync); adaptRes(dt, budget);
+      if (!vis) Sleep(200); else if (!focused) Sleep(60); } }   // in the background the game is paused: a few frames a second keep the picture alive and leave the machine alone
   } catch (const std::exception& e) { rc = fatal(e.what()); }
   if (booted && !driven) saveWindow(); setCapture(false); ClipCursor(nullptr); rumble(0, 0, 0); if (booted) saveSettings(); AU.shutdown(); stopWild(); timeEndPeriod(1);
     if (hwnd) ShowWindow(hwnd, SW_HIDE); if (mtx) CloseHandle(mtx); TerminateProcess(GetCurrentProcess(), rc); return rc;
