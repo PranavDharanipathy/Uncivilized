@@ -1,6 +1,6 @@
 {
- "launcher/test.ps1": "83dd0bd4c4d3c0150a89a1d0262ed838657e8e9902b51d9eb383ff8e681c9e7a",
- "package.json": "135b300f9d9ba09ded3e62feb4f18485c954e8a54afd6433822b2d81fd6dbb7f",
+ "launcher/test.ps1": "591e152fd5527646f3cd612d44186099b2e1d6f42d163a0088fc63205a1c03d7",
+ "package.json": "9355765254b21f614f268170b736e2b2045ddbfcf47bef9078b586fa41040d92",
  "physics/ledger.json": "062902cf5ff05e8cd4e0aa0beca00e73d125475300460a0d965bbc3e7cc303eb",
  "reference/web/src/00_head.html": "f654b05d5ab3c3ad11bdf145c1f828a66cc62d55d32328ea73892f886dcd5f8e",
  "reference/web/src/01_core.js": "69005b80511a3069fb1e3ede2b88d9aaeca1821bb4431b628cc38a25fba27f61",
@@ -17,12 +17,12 @@
  "research/sources.json": "f3ab771025109d23872b04ba147e07a1889af3821861aacbf46a8482503d26f9",
  "tools/analyze.ts": "1388ca2a5afa29fc9ee7a2ee0519ca0389e951c0c1d412913565e6b3cd6be83b",
  "tools/bots.ts": "213b252020d6a9c236fa5bcbbe32e67ab6714d428f5e205ecd7920c7fd1222dc",
- "tools/driver.ts": "0d795b52da607a236a6122d8cf9b91f45997969d21cba2151255ba78799d9253",
+ "tools/driver.ts": "e4e7667795bdb5a49ccb2835ded5d22d4c9d6cd14c410595f93f6dd5c0aac9ee",
  "tools/keyart.ts": "ae2b736866e86b9ee3d09bc38752054c0e3dfec94004792651833c28d83cb8dd",
  "tools/lab.test.ts": "06980081910d7116c3e732cdba7679a0618a79a52446d58d5bc9c96101c87cc1",
- "tools/parity.ts": "a61e9d8eee21ab92569de182b2a125d75a4f52ab4e7ebb74071cc3e914b245d0",
+ "tools/parity.ts": "ecd0c75c95a7f2d5dc45fc8d7fa07ba9d10a9f8ab2be7da1b8762fe77805e294",
  "tools/play.test.ts": "5691c2f81e244d769c0f4503cac3aa944bb57674aa1c8c27c1bd872d58234add",
- "tools/reference.ts": "242ac58f05886bc5ca134606d887fd01fbab4132c4890e7d2770248db38dc4bc",
+ "tools/reference.ts": "4a7a6b0504271d0346cc4fa9a50b3cc7c2cdd81b6a21d1ded99607d8fde229e3",
  "tools/verify/architecture.json": "336f7acccf8bd69c0b85631490590f23c2e8b048c179d6033e17455f6ae2293e",
  "tools/verify/architecture.ts": "daea69ff121e77702ea32a3c39d6db651a3fc65b55c914b2fd206e52310ef39c",
  "tools/verify/audit.ts": "fb676d15ec7f29ccf961703adf06110577685e1e5c13232cd23ec12c94a46763",
@@ -34,6 +34,6 @@
  "tools/verify/research.ts": "79c9962520d5356b75c8e27174af2621a68eb605ff541441dc14630a458cbc7a",
  "tools/verify/sabotage.ts": "a401171b26f35aa9185b3b99e454c3e64bec36ccb6c7ba3f501a9070f7a05a66",
  "tools/verify/selftest.ts": "03acd6a4580e4b660412925a1abade0c2a6fa0399432e507fee701511d603ea4",
- "tools/verify/stamp.ts": "8e38630b9959105f956de43b110533cb1f4c337e84a0acd07b6f4efcac3e31c6",
+ "tools/verify/stamp.ts": "75b9ea5b49c1998a2f6ef412978f7f6acf639614afda82b0ae331df58bb420ee",
  "tools/verify/verify.ts": "68bf9e79a6684d4218d391a8c90d1acf2d2bb725d32de5d931ae20eaaaccdcac"
 }

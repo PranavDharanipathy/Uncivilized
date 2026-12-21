@@ -46,3 +46,8 @@ Files: tools/lab.test.ts, tools/play.test.ts, tools/verify/architecture.json
 For the owner's request of 2026-12-20. Field of view removed from the settings at the owner's request: menus and settings-pointer now use the sensitivity slider, the Invert switch and the Free roam time choice instead of the field of view, the speed kick and the grip choice; their evidence rule names the new settings. Added: player test upside-fall, lab tests for the eye, ripples and leaves, four planted faults, ledger entries for the eye field, water absorption, Fresnel and ripple speed, and two sources. Parity: boulder_drop is now marked as changed on purpose, because the owner asked that nothing rights a falling body. Nothing else was loosened. Made by the agent; not yet reviewed by the owner.
 
 Files: physics/ledger.json, research/sources.json, tools/lab.test.ts, tools/parity.ts, tools/play.test.ts, tools/verify/architecture.json, tools/verify/evidence.ts, tools/verify/sabotage.ts
+
+## 2026-12-21
+The owner renamed the game to Uncivilized (2026-12-21): exe names, the tools package name and the paths in launcher/test.ps1, tools/driver.ts, parity.ts, reference.ts and stamp.ts change with it, nothing else. Added: a window check that the launcher has no field-of-view setting (the slider had been left there by mistake). Nothing loosened. Made by the agent.
+
+Files: launcher/test.ps1, package.json, tools/driver.ts, tools/parity.ts, tools/reference.ts, tools/verify/stamp.ts

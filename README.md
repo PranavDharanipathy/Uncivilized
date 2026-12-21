@@ -1,12 +1,10 @@
 # Uncivilized
 
-## Monkey Simulator
-
 A first-person monkey physics game for Windows: four independent limbs, an island, and a sandbar that leads to 8 km of mainland, from rainforest to snow. Climb, swing, leap, swim, crack coconuts and survive the night.
 It is a native app (C++ and Direct3D 11) with its own launcher (C#). No browser, webview or runtime to install.
 
 ### Play
-Run `powershell -ExecutionPolicy Bypass -File install-command.ps1` once; after that, type `monkey` in any terminal. Or run `dist\MonkeySimulator.exe`. It opens in a normal window; F11 switches to fullscreen. Keep the `dist` folder together; it can be copied anywhere. Saves and settings live in `%LOCALAPPDATA%\MonkeySimulator`.
+Run `powershell -ExecutionPolicy Bypass -File install-command.ps1` once; after that, type `uncivilized` in any terminal. Or run `dist\Uncivilized.exe`. It opens in a normal window; F11 switches to fullscreen. Keep the `dist` folder together; it can be copied anywhere. Saves and settings live in `%LOCALAPPDATA%\Uncivilized`.
 
 ### Build
 Needs Visual Studio 2022 Build Tools with the C++ workload. The tests also need Node.js 24 or later.

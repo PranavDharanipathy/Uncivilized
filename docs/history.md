@@ -31,5 +31,7 @@
 | Leaf lumps came back as the far level of detail of the new leaves | Look at the picture at every distance, not just close up |
 | A line comment added in the middle of a packed line silently removed the code after it, five times | One more reason to keep lines short; build after every wrap |
 | Water first came out milky: far too much light scattered back out of it | Look at every body of water, from above and below |
+| The launcher kept a field-of-view slider after the setting was removed from the game, and nothing checked it | The window test now checks it is gone. Remove a setting everywhere it is shown |
+| The game was renamed from Monkey Simulator to Uncivilized (owner, 2026-12-21) | Saves move from the old folder by themselves; the web version keeps its old name |
 | Rapid jumps in render resolution, made every two seconds, looked like the picture re-drawing itself | The scaler now waits and moves in small steps |
 | The launcher was drawn by hand, so nothing in it behaved like Windows | `docs/app-design.md`; standard controls |

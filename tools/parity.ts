@@ -10,7 +10,7 @@ const CHANGED: Record<string, string> = {
   walk_jump: 'the view no longer tilts by itself, and it steers the body', shimmy: 'gentler collisions and a steadier view', vine_leap: 'vines stretch like springs',
   trunk_climb: 'the view stays on the trunk while climbing', swim_dive: 'the view stays where you point it', boulder_drop: 'nothing rights the body in mid-air (owner, 2026-12-20)',
 };
-const exe = path.join(import.meta.dirname, '..', 'dist', 'MonkeyGame.exe'), out = path.join(os.tmpdir(), `monkey-parity-${process.pid}.txt`);
+const exe = path.join(import.meta.dirname, '..', 'dist', 'UncivilizedGame.exe'), out = path.join(os.tmpdir(), `monkey-parity-${process.pid}.txt`);
 const r = spawnSync(exe, ['--parity', out, '--data', path.join(os.tmpdir(), 'monkey-parity-data')]); if (r.status !== 0) { console.error('game exited with', r.status); process.exit(1); }
 const ours = fs.readFileSync(out, 'utf8').trim().split(/\r?\n/), ref = reference().split('\n'); fs.rmSync(out); let bad = 0;
 for (let i = 0; i < ref.length; i++) {

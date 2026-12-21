@@ -311,7 +311,7 @@ static int parity(const std::wstring& out) {
 static LONG WINAPI onCrash(EXCEPTION_POINTERS* e) { logf("CRASH 0x%08X at %p (module base %p)", (unsigned)e->ExceptionRecord->ExceptionCode,
     e->ExceptionRecord->ExceptionAddress, (void*)GetModuleHandleW(nullptr)); return EXCEPTION_EXECUTE_HANDLER; }
 static int fatal(const std::string& m) { logf("FATAL %s", m.c_str()); ClipCursor(nullptr);
-  if (!driven) MessageBoxA(hwnd, ("Monkey Simulator had to stop.\n\n" + m + "\n\nDetails are in %LOCALAPPDATA%\\MonkeySimulator\\game.log").c_str(), "Monkey Simulator",
+  if (!driven) MessageBoxA(hwnd, ("Uncivilized had to stop.\n\n" + m + "\n\nDetails are in %LOCALAPPDATA%\\Uncivilized\\game.log").c_str(), "Uncivilized",
     MB_ICONERROR); return 1; }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
@@ -325,14 +325,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (!setFault(std::string(f.begin(), f.end()))) return 4; } else if (a == L"--window") w = w ? w : -1; } driven = mode == L"--drive";
   loadSettings(); loadProgress();
   if (mode == L"--export-assets") { bool ok = exportFonts(out + L"\\fonts") && exportIcon(out + L"\\icon.ico"); return ok ? 0 : 2; } if (mode == L"--parity") return parity(out);
-  HANDLE mtx = nullptr; if (!driven) { mtx = CreateMutexW(nullptr, TRUE, L"MonkeySimulatorGame"); if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    if (HWND o = FindWindowW(L"MonkeySimulatorWindow", nullptr)) { ShowWindow(o, SW_RESTORE); SetForegroundWindow(o); } return 0; } }
-  WNDCLASSEXW wc{sizeof wc}; wc.lpfnWndProc = wndProc; wc.hInstance = inst; wc.lpszClassName = L"MonkeySimulatorWindow"; wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  HANDLE mtx = nullptr; if (!driven) { mtx = CreateMutexW(nullptr, TRUE, L"UncivilizedGame"); if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (HWND o = FindWindowW(L"UncivilizedWindow", nullptr)) { ShowWindow(o, SW_RESTORE); SetForegroundWindow(o); } return 0; } }
+  WNDCLASSEXW wc{sizeof wc}; wc.lpfnWndProc = wndProc; wc.hInstance = inst; wc.lpszClassName = L"UncivilizedWindow"; wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_APP)); wc.hbrBackground = CreateSolidBrush(RGB(7, 16, 10)); RegisterClassExW(&wc); int rc = 0;
   try {
     const DWORD style = driven ? WS_POPUP : WS_OVERLAPPEDWINDOW; MONITORINFO mi{sizeof mi}; GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
       const int mw = mi.rcWork.right - mi.rcWork.left, mh = mi.rcWork.bottom - mi.rcWork.top; if (w <= 0) { w = mw * 4 / 5; h = mh * 4 / 5; }
-    hwnd = CreateWindowExW(0, wc.lpszClassName, L"Monkey Simulator", style, driven ? 0 : mi.rcWork.left + (mw - w) / 2, driven ? 0 : mi.rcWork.top + (mh - h) / 2, w, h,
+    hwnd = CreateWindowExW(0, wc.lpszClassName, L"Uncivilized", style, driven ? 0 : mi.rcWork.left + (mw - w) / 2, driven ? 0 : mi.rcWork.top + (mh - h) / 2, w, h,
         nullptr, nullptr, inst, nullptr); if (!hwnd) throw std::runtime_error("Could not create the window");
     if (!driven) {
       const BOOL dark = TRUE; DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark); RECT r; bool maxed = false;

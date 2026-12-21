@@ -25,12 +25,12 @@ using System.Windows.Shapes;
 using System.Windows.Shell;
 using Path = System.IO.Path;
 
-[assembly: AssemblyTitle("Monkey Simulator")]
-[assembly: AssemblyProduct("Monkey Simulator")]
+[assembly: AssemblyTitle("Uncivilized")]
+[assembly: AssemblyProduct("Uncivilized")]
 [assembly: AssemblyVersion("1.1.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]   // turns on per-monitor scaling in WPF
 
-namespace MonkeySimulator
+namespace Uncivilized
 {
     /// <summary>The same key=value file the game reads. Unknown keys and comments are kept.</summary>
     sealed class Config
@@ -59,8 +59,12 @@ namespace MonkeySimulator
         const double TitleBar = 40;
         static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
         static readonly string Saves = Environment.GetEnvironmentVariable("MONKEY_DATA")   // set by the tests
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MonkeySimulator");
-        static readonly string GameExe = Path.Combine(Root, "MonkeyGame.exe"), SettingsFile = Path.Combine(Saves, "settings.cfg"), WindowFile = Path.Combine(Saves, "launcher.cfg");
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Uncivilized");
+        static LauncherWindow() {   // saves from before the rename
+            try { var old = Path.Combine(Path.GetDirectoryName(Saves), "MonkeySimulator");
+                if (Environment.GetEnvironmentVariable("MONKEY_DATA") == null && Directory.Exists(old) && !Directory.Exists(Saves)) Directory.Move(old, Saves); } catch { } }
+        static readonly string GameExe = Path.Combine(Root, "UncivilizedGame.exe"),
+            SettingsFile = Path.Combine(Saves, "settings.cfg"), WindowFile = Path.Combine(Saves, "launcher.cfg");
 
         readonly ResourceDictionary look;
         readonly FontFamily display;
@@ -78,7 +82,7 @@ namespace MonkeySimulator
             display = have ? new FontFamily(at, "./#Baloo 2, Segoe UI") : new FontFamily("Segoe UI");
             FontFamily = have ? new FontFamily(at, "./#Plus Jakarta Sans, Segoe UI") : new FontFamily("Segoe UI");
             FontSize = 13; Foreground = Paint("Text"); Background = new SolidColorBrush(Color.FromRgb(7, 16, 10)); UseLayoutRounding = true;
-            Title = "Monkey Simulator"; Icon = BitmapFrame.Create(new Uri(Path.Combine(Root, "data", "icon.ico")));
+            Title = "Uncivilized"; Icon = BitmapFrame.Create(new Uri(Path.Combine(Root, "data", "icon.ico")));
             Width = 1060; Height = 660; MinWidth = 820; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterScreen;
             WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = TitleBar, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false });
 
@@ -98,7 +102,7 @@ namespace MonkeySimulator
             Loaded += delegate
             {
                 FitState(); Refresh(); play.Focus();
-                if (!File.Exists(GameExe)) { Say("MonkeyGame.exe is missing. Keep it in the same folder as this launcher.", true); play.IsEnabled = false; }
+                if (!File.Exists(GameExe)) { Say("UncivilizedGame.exe is missing. Keep it in the same folder as this launcher.", true); play.IsEnabled = false; }
             };
             RestorePlace();
         }
@@ -117,12 +121,11 @@ namespace MonkeySimulator
             for (int i = 0; i < 3; i++) left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var name = new StackPanel { Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 4, Opacity = 0.5, Direction = 270 } };
-            foreach (var t in new[] { Tuple.Create("MONKEY", "Text"), Tuple.Create("SIMULATOR", "Accent") })
-            {
-                var line = Heading(t.Item1, 92); line.LineHeight = 78; line.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; line.Foreground = Paint(t.Item2); name.Children.Add(line);
-            }
+            var line = Heading("", 92); line.LineHeight = 78; line.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; line.TextTrimming = TextTrimming.None;
+            line.Inlines.Add(new System.Windows.Documents.Run("UN") { Foreground = Paint("Text") });   // the name: UN white, CIVILIZED in the accent
+            line.Inlines.Add(new System.Windows.Documents.Run("CIVILIZED") { Foreground = Paint("Accent") }); name.Children.Add(line);
             var top = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 620 };
-            top.Children.Add(new Viewbox { Child = name, MaxHeight = 190, HorizontalAlignment = HorizontalAlignment.Left });
+            top.Children.Add(new Viewbox { Child = name, MaxHeight = 110, HorizontalAlignment = HorizontalAlignment.Left });
             top.Children.Add(new TextBlock { Text = "Four limbs, one wild world. Climb cliffs, swing through the canopy, crack coconuts, and try to survive the night.", FontSize = 15, LineHeight = 22,
                 TextWrapping = TextWrapping.Wrap, MaxWidth = 420, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2, 14, 0, 14), Opacity = 0.88 });
             left.Children.Add(top);
@@ -152,7 +155,6 @@ namespace MonkeySimulator
             Pick(list, "Graphics", "quality", c.Get("quality", "ultra"), "Ultra", "High", "Low");
             Slide(list, "Volume", "vol", c.Num("vol", 0.7), 0, 1, 0.05, v => (v * 100).ToString("0") + "%");
             Slide(list, "Look sensitivity", "sens", c.Num("sens", 1), 0.3, 2.5, 0.05, v => v.ToString("0.00") + "×");
-            Slide(list, "Field of view", "fov", c.Num("fov", 78), 55, 115, 1, v => v.ToString("0") + "°");
             Toggle(list, "Invert look up and down", "inv", on("inv", "0"));
             Toggle(list, "Motion comfort", "comfort", on("comfort", "0"));
             Toggle(list, "Controller vibration", "haptics", on("haptics", "1"));
@@ -290,7 +292,7 @@ namespace MonkeySimulator
             try
             {
                 string exe = Assembly.GetExecutingAssembly().Location; var link = (IShellLinkW)new ShellLink(); link.SetPath(exe); link.SetWorkingDirectory(Root); link.SetIconLocation(exe, 0); link.SetDescription(Title);
-                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Monkey Simulator.lnk"), true); Say("Added Monkey Simulator to your desktop.", false);
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Uncivilized.lnk"), true); Say("Added Uncivilized to your desktop.", false);
             }
             catch (Exception e) { Say("The shortcut could not be created: " + e.Message, true); }
         }
@@ -321,11 +323,11 @@ namespace MonkeySimulator
         [STAThread]
         static int Main()
         {
-            bool first; string name = "MonkeySimulatorLauncher" + (Environment.GetEnvironmentVariable("MONKEY_DATA") == null ? "" : "Test");
+            bool first; string name = "UncivilizedLauncher" + (Environment.GetEnvironmentVariable("MONKEY_DATA") == null ? "" : "Test");
             using (new Mutex(true, name, out first))
             {
                 if (first) return new Application().Run(new LauncherWindow());
-                foreach (var p in Process.GetProcessesByName("MonkeySimulator")) if (p.MainWindowHandle != IntPtr.Zero) { ShowWindow(p.MainWindowHandle, 9); SetForegroundWindow(p.MainWindowHandle); }   // already open: bring it forward
+                foreach (var p in Process.GetProcessesByName("Uncivilized")) if (p.MainWindowHandle != IntPtr.Zero) { ShowWindow(p.MainWindowHandle, 9); SetForegroundWindow(p.MainWindowHandle); }   // already open: bring it forward
                 return 0;
             }
         }

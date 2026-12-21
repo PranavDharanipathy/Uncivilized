@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Monkey Simulator is a first-person monkey physics game for Windows: a native C++ / Direct3D 11 game, a C# launcher, and TypeScript tools.
+Uncivilized is a first-person monkey physics game for Windows: a native C++ / Direct3D 11 game, a C# launcher, and TypeScript tools.
 It began as a web game, whose source is kept in `reference/web` as the reference for the port.
 
 ## The owner's standing rules

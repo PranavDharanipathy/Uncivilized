@@ -113,7 +113,8 @@ static void writeFile(const std::wstring& f, const std::string& s) {
 static double num(const std::string& s, double d) { try { double v = std::stod(s); return std::isfinite(v) ? v : d; } catch (...) { return d; } }
 void loadSettings() {
   if (wchar_t e[512]; dataDir.empty() && GetEnvironmentVariableW(L"MONKEY_DATA", e, 512) - 1u < 511u) dataDir = e;   // set by launcher/test.ps1
-  if (dataDir.empty()) { PWSTR p = nullptr; SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p); dataDir = std::wstring(p ? p : L".") + L"\\MonkeySimulator";
+  if (dataDir.empty()) { PWSTR p = nullptr; SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p); dataDir = std::wstring(p ? p : L".") + L"\\Uncivilized";
+    const std::wstring old = std::wstring(p ? p : L".") + L"\\MonkeySimulator"; MoveFileW(old.c_str(), dataDir.c_str());   // saves from before the rename
     CoTaskMemFree(p); }
   CreateDirectoryW(dataDir.c_str(), nullptr);
   KV m = readKV(dataDir + L"\\settings.cfg");
@@ -129,7 +130,7 @@ void loadSettings() {
 }
 void saveSettings() {
   std::ostringstream o;
-  o << "# Monkey Simulator settings\n" << "inFullscreen=" << S.fullscreen << "\nvsync=" << S.vsync << "\nquality=" << S.quality << "\nsens=" << S.sens << "\nstab=" << S.stab << "\nvol=" << S.vol
+  o << "# Uncivilized settings\n" << "inFullscreen=" << S.fullscreen << "\nvsync=" << S.vsync << "\nquality=" << S.quality << "\nsens=" << S.sens << "\nstab=" << S.stab << "\nvol=" << S.vol
     << "\ninv=" << S.inv << "\ngripMode=" << S.gripMode << "\nassist=" << S.assist << "\nhelp=" << S.help << "\nreadout=" << S.readout << "\ncomfort=" << S.comfort << "\nghost=" << S.ghost
     << "\nhaptics=" << S.haptics << "\ndayLen=" << S.dayLen << "\nfreeTime=" << S.freeTime << "\n";
   writeFile(dataDir + L"\\settings.cfg", o.str());

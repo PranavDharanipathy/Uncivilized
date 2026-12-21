@@ -1,5 +1,5 @@
 // Runs the original web game's own source headlessly (real three.js maths, stubbed DOM and WebGL) and returns the generated world
-// and scripted physics runs in the same format as `MonkeyGame.exe --parity`. This is the golden reference for the C++ port.
+// and scripted physics runs in the same format as `UncivilizedGame.exe --parity`. This is the golden reference for the C++ port.
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';

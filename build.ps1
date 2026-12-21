@@ -1,4 +1,4 @@
-# Builds Monkey Simulator: shaders (fxc) -> game (MSVC C++) -> assets -> launcher (C#). Needs Visual Studio 2022 Build Tools with the C++ workload.
+# Builds Uncivilized: shaders (fxc) -> game (MSVC C++) -> assets -> launcher (C#). Needs Visual Studio 2022 Build Tools with the C++ workload.
 #   .\build.ps1            build into .\dist
 #   .\build.ps1 -Assets    also regenerate icon and fonts with the freshly built game
 param([switch]$Assets, [switch]$GameOnly)
@@ -23,12 +23,12 @@ function Build-Game {
   Write-Host '== game (C++)'
   $icon = Test-Path "$root\assets\icon.ico"; $ra = @('/nologo','/fo',"$obj\game.res"); if ($icon) { $ra += '/dHAVE_ICON' }; $ra += "$root\game\src\game.rc"; Push-Location "$root\game\src"; try { Invoke-Tool rc $ra } finally { Pop-Location }
   $src = Get-ChildItem "$root\game\src\*.cpp" | ForEach-Object FullName
-  Invoke-Tool cl (@('/nologo','/std:c++20','/utf-8','/EHsc','/O2','/GL','/Gw','/MT','/MP','/W3','/wd4244','/wd4267','/wd4305','/DNDEBUG','/DUNICODE','/D_UNICODE','/D_CRT_SECURE_NO_WARNINGS',"/I$obj","/Fo$obj\","/Fd$obj\game.pdb",'/Zi',"/Fe$dist\MonkeyGame.exe") + $src + @("$obj\game.res",'/link','/SUBSYSTEM:WINDOWS','/LTCG','/OPT:REF','/OPT:ICF','/DEBUG',"/PDB:$obj\MonkeyGame.pdb",'/INCREMENTAL:NO',"/MAP:$obj\MonkeyGame.map"))
+  Invoke-Tool cl (@('/nologo','/std:c++20','/utf-8','/EHsc','/O2','/GL','/Gw','/MT','/MP','/W3','/wd4244','/wd4267','/wd4305','/DNDEBUG','/DUNICODE','/D_UNICODE','/D_CRT_SECURE_NO_WARNINGS',"/I$obj","/Fo$obj\","/Fd$obj\game.pdb",'/Zi',"/Fe$dist\UncivilizedGame.exe") + $src + @("$obj\game.res",'/link','/SUBSYSTEM:WINDOWS','/LTCG','/OPT:REF','/OPT:ICF','/DEBUG',"/PDB:$obj\UncivilizedGame.pdb",'/INCREMENTAL:NO',"/MAP:$obj\UncivilizedGame.map"))
 }
 Build-Game
 if ($Assets -or -not (Test-Path "$root\assets\icon.ico")) {
   Write-Host '== assets'; New-Item -ItemType Directory -Force "$root\assets\fonts" | Out-Null
-  $p = Start-Process "$dist\MonkeyGame.exe" -ArgumentList '--export-assets', "`"$root\assets`"" -Wait -PassThru; if ($p.ExitCode) { throw 'asset export failed' }; Build-Game
+  $p = Start-Process "$dist\UncivilizedGame.exe" -ArgumentList '--export-assets', "`"$root\assets`"" -Wait -PassThru; if ($p.ExitCode) { throw 'asset export failed' }; Build-Game
 }
 if (-not $GameOnly) { & "$root\launcher\build.ps1" -Roslyn "$vs\MSBuild\Current\Bin\Roslyn\csc.exe" }
 Remove-Item "$dist\*.exp", "$dist\*.lib" -ErrorAction SilentlyContinue

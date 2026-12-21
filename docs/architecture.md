@@ -4,7 +4,7 @@
 ```
 launcher/ (C#, WPF) --starts--> game/ (C++20) <--stdin/stdout-- tools/ (TypeScript)
 ```
-The launcher and the game share only files in `%LOCALAPPDATA%\MonkeySimulator` (`settings.cfg`, `progress.cfg`) and command-line options.
+The launcher and the game share only files in `%LOCALAPPDATA%\Uncivilized` (`settings.cfg`, `progress.cfg`) and command-line options.
 
 | Layer | Files | Job | Must not |
 | --- | --- | --- | --- |

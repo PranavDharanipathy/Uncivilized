@@ -1,5 +1,5 @@
 {
-  "name": "monkey-simulator-tools",
+  "name": "uncivilized-tools",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },

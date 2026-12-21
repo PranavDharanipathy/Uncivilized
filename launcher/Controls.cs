@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 
-namespace MonkeySimulator
+namespace Uncivilized
 {
     /// <summary>On / off switch. Click it, press Space, or drag the knob: where you let go decides. Screen readers see a toggle button.</summary>
     sealed class Switch : ToggleButton

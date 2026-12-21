@@ -29,7 +29,7 @@ export interface State {
 export interface Options { size?: string; seed?: number; fault?: string; log?: (command: string) => void; exe?: string }
 
 export const root = path.join(import.meta.dirname, '..');
-export const gameExe = path.join(root, 'dist', 'MonkeyGame.exe');
+export const gameExe = path.join(root, 'dist', 'UncivilizedGame.exe');
 const clampTo = (v: number, m: number) => Math.max(-m, Math.min(m, v));
 
 export class Player {

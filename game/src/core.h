@@ -132,7 +132,7 @@ const char* kname(K k);
 enum class Beast { Jaguar, Eagle, Croc, Panther, Leopard, Hawk, Vulture, Shark, Deer, Capybara };
 enum class Cry { Idle, Warn, Attack, Pain };
 
-// ---- settings & save data (plain key=value text under %LOCALAPPDATA%\MonkeySimulator) ----
+// ---- settings & save data (plain key=value text under %LOCALAPPDATA%\Uncivilized) ----
 struct Settings {
   bool comfort = false, ghost = true, haptics = true, inv = false, assist = true, help = true, vsync = true, fullscreen = false;
   double sens = 1, stab = 0.85, vol = 0.7;

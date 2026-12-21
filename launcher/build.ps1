@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'; $root = Split-Path $PSScriptRoot; $dist = "$roo
 Write-Host '== launcher (C#)'
 $refs = 'mscorlib.dll','System.dll','System.Core.dll','System.Xml.dll','System.Xaml.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\WindowsBase.dll',
   'WPF\UIAutomationTypes.dll' | ForEach-Object { "/r:$fx\$_" }
-$options = '/nologo','/noconfig','/nostdlib','/target:winexe','/platform:x64','/optimize+','/utf8output','/langversion:latest',"/out:$dist\MonkeySimulator.exe",
+$options = '/nologo','/noconfig','/nostdlib','/target:winexe','/platform:x64','/optimize+','/utf8output','/langversion:latest',"/out:$dist\Uncivilized.exe",
   "/win32icon:$root\assets\icon.ico","/win32manifest:$PSScriptRoot\launcher.manifest","/resource:$PSScriptRoot\Theme.xaml,Theme.xaml"
 & $Roslyn @options @refs "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\Controls.cs"
 if ($LASTEXITCODE) { throw 'launcher failed' }

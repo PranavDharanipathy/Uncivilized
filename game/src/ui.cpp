@@ -53,6 +53,9 @@ static void text(const std::string& s, double x, double yc, const Font& f, Ink c
     g->DrawTextLayout({p.x + (float)(cos(a) * r), p.y + (float)(sin(a) * r + sh * 0.3)}, l, B(rgba(0, 0, 0, 0.12))); }
   g->DrawTextLayout(p, l, B(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 }
+static void title(double x, double yc, const Font& f, double al) {   // the game's name: UN in white, CIVILIZED in the accent colour
+  const double a = textW("UN", f), w = a + textW("CIVILIZED", f), x0 = x - w * al; text("UN", x0, yc, f, TXT, 0, 14); text("CIVILIZED", x0 + a, yc, f, ACC, 0, 14);
+}
 static std::string upper(std::string s) { for (char& c : s) if ((unsigned char)c < 128) c = (char)toupper(c); return s; }
 
 // ================================================================= shapes
@@ -315,13 +318,13 @@ static void stars(double cx, double y, int n, double sz, double gap, Ink off, In
   text("★", cx + (k - 1) * gap, y, {Jakarta, 700, floor(sz * s * 2 + 1) / 2}, k < n ? on : off, 0.5); } }
 static void drawTitle() {
   linear(box(0, 0, W, H_), 0, W, {{0, rgba(5, 12, 7, 0.94)}, {0.36, rgba(5, 12, 7, 0.7)}, {0.72, rgba(5, 12, 7, 0)}, {1, rgba(5, 12, 7, 0)}});
-    const double px = std::min(W * 0.06, 64.0), lf = clamp(W * 0.085, 44, 92), lh = lf * 0.84, mw = 372; int total = 0; for (auto& [k, b] : BEST) total += b.stars;
+    const double px = std::min(W * 0.06, 64.0), lf = clamp(W * 0.07, 40, 84), lh = lf * 0.84, mw = 372; int total = 0; for (auto& [k, b] : BEST) total += b.stars;
     char bs[48]; snprintf(bs, sizeof bs, "Best: %.2g days", survBest);
   struct MI { const char *id, *n; std::string s; }; std::vector<MI> m = {{"training", "Training", "Climb, swing, leap"}, {"skills", "Jungle Skills",
       "Food, water, swimming"}, {"missions", "Missions", std::to_string(total) + " / 12 ★"}, {"survival", "Survival", survBest > 0 ? bs : "How long can you last?"},
       {"free", "Free Roam", "Island to snow"}, {"settings", "Settings", ""}, {"howto", "Controls", ""}, {"exit", "Quit to desktop", ""}};
-  const double pitch = 55, h = lh * 2 + 12 + 63 + 24 + m.size() * pitch + 22 + 20; double y = std::max(16.0, H_ / 2 - h / 2);
-    text("MONKEY", px, y + lh / 2, {Baloo, 800, lf, -lf * 0.01}, TXT, 0, 14); text("SIMULATOR", px, y + lh * 1.5, {Baloo, 800, lf, -lf * 0.01}, ACC, 0, 14); y += lh * 2 + 12;
+  const double pitch = 55, h = lh + 12 + 63 + 24 + m.size() * pitch + 22 + 20; double y = std::max(16.0, H_ / 2 - h / 2);
+    title(px, y + lh / 2, {Baloo, 800, lf, -lf * 0.01}, 0); y += lh + 12;
     rich("Four limbs, one wild world. Climb cliffs, swing through the canopy, swim the river, crack coconuts — and try to survive the night.", px, y, 360, 21, {Jakarta, 500, 15},
       MUT,
     TXT); y += 63 + 24;
@@ -544,7 +547,7 @@ void uiLoading(double t, double prog) {   // the opening: a monkey swings on its
     g->SetTransform(D2D1::Matrix3x2F::Rotation((float)(-a / D2R * 0.8), {(float)px, (float)py}));
     for (int s : {-1, 1}) g->DrawLine({(float)px, (float)(py - 18)}, {(float)(px + s * 34), (float)(py + 44)}, B(hex(0x5b3a22)), 15);
     monkeyFace(g, br.Get(), (float)px, (float)(py + 52), 46); g->SetTransform(D2D1::Matrix3x2F::Identity());
-  text("MONKEY", W / 2, H_ * 0.60 + 20, {Baloo, 800, 76}, TXT, 0.5, 8); text("SIMULATOR", W / 2, H_ * 0.60 + 86, {Baloo, 800, 76}, ACC, 0.5, 8);
+  title(W / 2, H_ * 0.60 + 70, {Baloo, 800, std::min(76.0, W * 0.09)}, 0.5);
     text(prog < 0.45 ? "Growing the jungle…" : prog < 0.8 ? "Waking the animals…" : "Ripening the bananas…", W / 2, H_ * 0.60 + 152, {Baloo, 700, 18}, MUT, 0.5);
     bar(W / 2 - 130, H_ * 0.60 + 176, 260, 5, prog, ACC); gfxEndUI();
 }

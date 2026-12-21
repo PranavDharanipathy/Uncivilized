@@ -59,7 +59,7 @@ function Attach($process) {   # wait for its window
   Start-Sleep -Milliseconds 700
   $script:p = $process; $script:h = $process.MainWindowHandle; $script:w = $A::FromHandle($script:h)
 }
-function Open-Launcher { Attach (Start-Process "$root\dist\MonkeySimulator.exe" -PassThru) }
+function Open-Launcher { Attach (Start-Process "$root\dist\Uncivilized.exe" -PassThru) }
 function Find($name) {   # the control, not the words next to it
   $all = $script:w.FindAll($T::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)))
   $control = $all | Where-Object { $_.Current.ControlType.ProgrammaticName -ne 'ControlType.Text' } | Select-Object -First 1
@@ -102,6 +102,7 @@ try {
   $sp = Pattern $scroll Scroll; Check 'options scroll when the window is small' $sp.Current.VerticallyScrollable
   $sp.SetScrollPercent(-1, 100); Start-Sleep -Milliseconds 200; Check 'and reach the end' ($sp.Current.VerticalScrollPercent -gt 99); $sp.SetScrollPercent(-1, 0)
 
+  Check 'the field of view is the monkey''s own, not a setting' (-not (Find 'Field of view'))
   (Pattern (Find 'Volume') RangeValue).SetValue(0.35); Check 'a slider is saved at once' ((Setting vol) -eq '0.35')
   $sync = Pattern (Find 'V-sync') Toggle
   $sync.Toggle(); Check 'a switch is saved at once' ((Setting vsync) -eq '0'); $sync.Toggle(); Check 'and turned back' ((Setting vsync) -eq '1')
@@ -131,7 +132,7 @@ try {
   $launcher = $p; (Pattern (Find 'Play') Invoke).Invoke(); $game = $null
   for ($i = 0; $i -lt 60 -and -not $game; $i++) {
     Start-Sleep -Milliseconds 150
-    $game = Get-Process MonkeyGame -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -ge $launcher.StartTime } | Select-Object -First 1
+    $game = Get-Process UncivilizedGame -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -ge $launcher.StartTime } | Select-Object -First 1
   }
   if (-not $game) { throw 'Play did not start the game' }
   $null = $game.Handle; Attach $game; Start-Sleep 3; Check 'opens in a window' ((([Win]::GetWindowLong($h, -16)) -band 0xC00000) -eq 0xC00000); Shot 'game-normal'
@@ -144,7 +145,7 @@ try {
   Check 'and back to the same window' ([Math]::Abs($back.Left - $before.Left) -lt 4 -and [Math]::Abs($back.Width - $before.Width) -lt 4)
   [Win]::PostMessage($h, 0x10, [IntPtr]0, [IntPtr]0) | Out-Null; $game.WaitForExit(8000) | Out-Null; Check 'closes cleanly' ($game.HasExited -and $game.ExitCode -eq 0)
   $launcher.WaitForExit(5000) | Out-Null; Check 'and the launcher goes with it' $launcher.HasExited
-  Attach (Start-Process "$root\dist\MonkeyGame.exe" -PassThru); $after = Box $w
+  Attach (Start-Process "$root\dist\UncivilizedGame.exe" -PassThru); $after = Box $w
   Check 'opens again where it was left' ([Math]::Abs($after.Left - $before.Left) -lt 4 -and [Math]::Abs($after.Width - $before.Width) -lt 4)
   [Win]::PostMessage($h, 0x10, [IntPtr]0, [IntPtr]0) | Out-Null; $p.WaitForExit(8000) | Out-Null
 } finally {
