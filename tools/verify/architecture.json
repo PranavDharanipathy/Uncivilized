@@ -1,0 +1,220 @@
+{
+ "includes": {
+  "core.h": [],
+  "world.h": [
+   "core.h"
+  ],
+  "player.h": [
+   "world.h"
+  ],
+  "gfx.h": [
+   "core.h"
+  ],
+  "audio.h": [
+   "core.h"
+  ],
+  "game.h": [
+   "gfx.h",
+   "player.h",
+   "climate.h",
+   "vital.h"
+  ],
+  "resource.h": [],
+  "core.cpp": [
+   "core.h"
+  ],
+  "world.cpp": [
+   "world.h",
+   "climate.h",
+   "land.h"
+  ],
+  "geo.cpp": [
+   "gfx.h"
+  ],
+  "gfx.cpp": [
+   "gfx.h",
+   "shaders.gen.h"
+  ],
+  "audio.cpp": [
+   "audio.h"
+  ],
+  "player.cpp": [
+   "player.h",
+   "audio.h",
+   "game.h",
+   "forest.h",
+   "land.h"
+  ],
+  "items.cpp": [
+   "game.h",
+   "audio.h",
+   "foliage.h",
+   "forest.h"
+  ],
+  "creatures.cpp": [
+   "game.h",
+   "audio.h",
+   "foliage.h"
+  ],
+  "body.cpp": [
+   "game.h",
+   "iso.h"
+  ],
+  "scene.cpp": [
+   "game.h",
+   "foliage.h",
+   "wild.h"
+  ],
+  "input.cpp": [
+   "game.h",
+   "audio.h"
+  ],
+  "game.cpp": [
+   "game.h",
+   "audio.h",
+   "beasts.h",
+   "land.h"
+  ],
+  "ui.cpp": [
+   "game.h",
+   "audio.h",
+   "resource.h",
+   "forest.h"
+  ],
+  "main.cpp": [
+   "game.h",
+   "audio.h",
+   "resource.h",
+   "beasts.h",
+   "forest.h",
+   "land.h",
+   "wild.h"
+  ],
+  "foliage.h": [
+   "gfx.h"
+  ],
+  "foliage.cpp": [
+   "foliage.h"
+  ],
+  "land.h": [
+   "core.h"
+  ],
+  "climate.h": [
+   "world.h"
+  ],
+  "forest.h": [
+   "climate.h"
+  ],
+  "vital.h": [
+   "core.h"
+  ],
+  "iso.h": [
+   "gfx.h"
+  ],
+  "wild.h": [
+   "forest.h",
+   "gfx.h"
+  ],
+  "beasts.h": [
+   "forest.h",
+   "game.h"
+  ],
+  "land.cpp": [
+   "land.h",
+   "world.h"
+  ],
+  "climate.cpp": [
+   "climate.h",
+   "land.h"
+  ],
+  "forest.cpp": [
+   "forest.h",
+   "land.h"
+  ],
+  "growth.cpp": [
+   "forest.h",
+   "land.h"
+  ],
+  "vital.cpp": [
+   "vital.h"
+  ],
+  "iso.cpp": [
+   "iso.h"
+  ],
+  "beasts.cpp": [
+   "beasts.h",
+   "audio.h",
+   "land.h"
+  ],
+  "insects.cpp": [
+   "game.h",
+   "audio.h",
+   "climate.h",
+   "foliage.h",
+   "land.h"
+  ],
+  "sky.cpp": [
+   "game.h",
+   "audio.h",
+   "forest.h",
+   "land.h"
+  ],
+  "marks.cpp": [
+   "beasts.h"
+  ],
+  "beastbody.cpp": [
+   "beasts.h",
+   "foliage.h",
+   "iso.h"
+  ],
+  "wild.cpp": [
+   "wild.h",
+   "foliage.h",
+   "game.h",
+   "iso.h",
+   "land.h"
+  ],
+  "relief.cpp": [
+   "gfx.h"
+  ],
+  "waves.cpp": [
+   "beasts.h"
+  ]
+ },
+ "systemOnlyIn": {
+  "d3d11": [
+   "gfx.h",
+   "gfx.cpp"
+  ],
+  "audioclient\\.h": [
+   "audio.cpp"
+  ],
+  "xinput\\.h": [
+   "input.cpp"
+  ],
+  "dwrite": [
+   "gfx.h"
+  ]
+ },
+ "maxLine": 180,
+ "longLines": {
+  "build.ps1": 6,
+  "game/src/core.cpp": 2,
+  "game/src/gfx.cpp": 1,
+  "game/src/main.cpp": 2,
+  "game/src/ui.cpp": 2,
+  "launcher/Launcher.cs": 27,
+  "tools/analyze.ts": 6,
+  "tools/parity.ts": 2,
+  "tools/reference.ts": 11,
+  "tools/verify/architecture.ts": 1,
+  "tools/verify/audit.ts": 1,
+  "tools/verify/judge.ts": 6,
+  "tools/verify/ledger.ts": 2,
+  "tools/verify/lock.ts": 2,
+  "tools/verify/research.ts": 2,
+  "tools/verify/sabotage.ts": 1,
+  "tools/verify/selftest.ts": 17,
+  "tools/verify/verify.ts": 4
+ }
+}

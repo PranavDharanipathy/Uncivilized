@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Monkey Simulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--glass:rgba(10,18,12,.56);--glass2:rgba(10,18,12,.82);--line:rgba(255,255,255,.12);--txt:#f6f2e7;--mut:#a9b6a2;--acc:#ffc83d;--acc2:#8fe37c;--bad:#ff6b5b;--r:14px}
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#07100a;color:var(--txt);font:500 14px/1.4 Inter,system-ui,sans-serif;touch-action:none}
+#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+.hidden{display:none!important}
+.glass{background:var(--glass);border:1px solid var(--line);border-radius:var(--r);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+kbd.g{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 6px;border-radius:6px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.28);font:700 11px Inter,sans-serif;color:#fff;margin:0 2px;vertical-align:1px;white-space:nowrap}
+kbd.g.pad{border-radius:10px}
+
+/* ---------- HUD ---------- */
+#hud{position:fixed;inset:0;pointer-events:none;z-index:5}
+#cvig{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 30%,rgba(0,0,0,.9) 100%);opacity:0;transition:opacity .25s}
+#focusTip{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:30;padding:8px 14px;font:600 13px Inter,sans-serif;pointer-events:none}
+#vig{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 58%,rgba(0,0,0,.38) 100%)}
+#obj{position:absolute;top:14px;left:14px;padding:10px 14px 12px;min-width:210px;max-width:min(330px,44vw)}
+#obj .mname{font:700 10.5px Inter;letter-spacing:.16em;text-transform:uppercase;color:var(--acc)}
+#obj .otext{font:700 17px/1.2 'Baloo 2',system-ui,sans-serif;margin-top:3px}
+#obj .oprog{display:flex;gap:12px;margin-top:4px;font:600 12px Inter;color:var(--mut)}
+#obj .oprog b{color:var(--txt)}
+#obj .bar{height:4px;border-radius:2px;background:rgba(255,255,255,.12);margin-top:8px;overflow:hidden}
+#obj .bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .35s}
+#compass{position:absolute;top:14px;left:50%;transform:translateX(-50%);width:280px;height:30px}
+#pose{position:absolute;top:14px;right:14px;padding:8px 12px 8px 10px;display:flex;gap:10px;align-items:center;font:500 10.5px/1.6 'JetBrains Mono',monospace}
+#pose .k{color:var(--mut)}
+#pose b{color:var(--txt);font-weight:700;display:inline-block;text-align:right}
+#att{width:62px;height:62px;border-radius:50%;flex:none}
+#pose.compact .full{display:none}
+#cross{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:#fff;opacity:.9;box-shadow:0 0 0 1.5px rgba(0,0,0,.35);transition:all .12s}
+#cross.ok{width:24px;height:24px;margin:-12px 0 0 -12px;background:transparent;border:2px solid var(--acc2);box-shadow:0 0 14px rgba(143,227,124,.55)}
+#hint{position:absolute;left:50%;bottom:118px;transform:translateX(-50%);padding:7px 14px;font:600 13px Inter;white-space:nowrap;display:flex;gap:8px;align-items:center}
+#hint .st{font:700 10px Inter;letter-spacing:.14em;color:#1b1400;background:var(--acc2);padding:2px 7px;border-radius:6px}
+#limbs{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:grid;grid-template-columns:repeat(2,auto);gap:6px 54px;padding:8px 10px}
+#limbs .torso{position:absolute;left:50%;top:50%;width:26px;height:50px;transform:translate(-50%,-50%);border-radius:13px;border:1.5px solid rgba(255,255,255,.22);background:rgba(255,255,255,.04)}
+.chip{display:flex;align-items:center;gap:6px;height:36px;min-width:72px;padding:0 9px;border-radius:10px;border:1.5px solid rgba(255,255,255,.18);background:rgba(0,0,0,.25);color:var(--txt);transition:all .12s}
+.chip.r{flex-direction:row-reverse}
+.chip svg{width:20px;height:20px;fill:currentColor;opacity:.9;flex:none}
+.chip kbd.g{background:rgba(255,255,255,.1)}
+.chip.reach{border-color:var(--acc2);color:var(--acc2);box-shadow:0 0 10px rgba(143,227,124,.25)}
+.chip.grip{background:var(--acc);border-color:var(--acc);color:#231a00}
+.chip.grip kbd.g{color:#231a00;border-color:rgba(0,0,0,.25);background:rgba(0,0,0,.08)}
+#wp{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;gap:3px;font:700 11px Inter;text-shadow:0 1px 3px #000;will-change:transform}
+#wp .d{width:14px;height:14px;transform:rotate(45deg);border:2.5px solid var(--acc);background:rgba(255,200,61,.25);box-shadow:0 0 12px rgba(255,200,61,.65)}
+#wp .a{display:none;width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:15px solid var(--acc);filter:drop-shadow(0 0 6px rgba(255,200,61,.6))}
+#wp.off .d{display:none}#wp.off .a{display:block}
+#toast{position:absolute;left:50%;top:40%;transform:translateX(-50%);font:800 32px 'Baloo 2',system-ui,sans-serif;text-shadow:0 3px 14px rgba(0,0,0,.6);opacity:0;transition:opacity .35s,transform .35s;text-align:center;white-space:nowrap}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(-6px)}
+#toast small{display:block;font:600 14px Inter;color:var(--mut)}
+#pauseBtn{position:absolute;right:14px;top:92px;width:40px;height:40px;border-radius:12px;pointer-events:auto;display:flex;align-items:center;justify-content:center;cursor:pointer}
+#pauseBtn svg{width:16px;height:16px;fill:#fff}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;transition:opacity .5s}
+
+/* ---------- touch ---------- */
+#touch{position:fixed;inset:0;z-index:6;pointer-events:none}
+.tb{position:absolute;pointer-events:auto;border-radius:50%;background:rgba(10,18,12,.38);border:1.5px solid rgba(255,255,255,.35);color:#fff;font:800 11px Inter;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.tb svg{width:22px;height:22px;fill:#fff}
+.tb.on{background:var(--acc);border-color:var(--acc);color:#231a00}.tb.on svg{fill:#231a00}
+.tb.reach{border-color:var(--acc2);box-shadow:0 0 12px rgba(143,227,124,.5)}
+#tLeap{right:22px;bottom:26px;width:86px;height:86px;font-size:14px}
+#tAll{right:118px;bottom:18px;width:64px;height:64px}
+#tDrop{right:30px;bottom:124px;width:52px;height:52px;font-size:10px}
+#tLH{right:150px;bottom:104px;width:54px;height:54px}
+#tRH{right:92px;bottom:150px;width:54px;height:54px}
+#tLF{left:18px;bottom:150px;width:48px;height:48px}
+#tRF{left:74px;bottom:172px;width:48px;height:48px}
+#stickBase{position:absolute;width:124px;height:124px;border-radius:50%;border:1.5px solid rgba(255,255,255,.35);background:rgba(255,255,255,.06);display:none}
+#stickKnob{position:absolute;width:54px;height:54px;border-radius:50%;background:rgba(255,255,255,.5);display:none;box-shadow:0 2px 10px rgba(0,0,0,.4)}
+#stickHint{position:absolute;left:36px;bottom:60px;width:96px;height:96px;border-radius:50%;border:1.5px dashed rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center;font:600 11px Inter;color:rgba(255,255,255,.5)}
+body.touch #limbs{display:none}
+body.touch #hint{top:auto!important;bottom:12px!important;font-size:12px;max-width:44vw;white-space:normal;text-align:center}
+body.touch #pauseBtn{top:10px!important;bottom:auto!important;right:auto!important;left:50%;transform:translateX(-50%)}
+body.touch #pose{scale:.85;transform-origin:right top}
+body.touch #compass{display:none}
+
+/* ---------- screens ---------- */
+.screen{position:fixed;inset:0;z-index:20;display:flex}
+.center{align-items:center;justify-content:center;background:rgba(4,9,5,.55);-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
+#title{background:linear-gradient(90deg,rgba(5,12,7,.94) 0%,rgba(5,12,7,.7) 36%,rgba(5,12,7,0) 72%)}
+.tleft{padding:min(7vh,60px) min(6vw,64px);display:flex;flex-direction:column;justify-content:center;width:min(500px,100%)}
+.logo{font:800 clamp(44px,8.5vw,92px)/.84 'Baloo 2',system-ui,sans-serif;letter-spacing:-.01em;text-shadow:0 6px 30px rgba(0,0,0,.45)}
+.logo span{display:block;color:var(--acc)}
+.tag{color:var(--mut);margin:12px 0 26px;font-size:15px;max-width:360px}
+.menu{display:flex;flex-direction:column;gap:5px}
+.mi{pointer-events:auto;cursor:pointer;display:flex;align-items:center;gap:12px;padding:11px 16px;border-radius:12px;font:700 19px 'Baloo 2',system-ui,sans-serif;color:var(--txt);border:1.5px solid transparent;transition:background .1s,color .1s}
+.mi small{font:500 12px Inter;color:var(--mut);margin-left:auto;text-align:right}
+.mi.focus{background:var(--acc);color:#241a00}
+.mi.focus small{color:#5f4a00}
+.foot{margin-top:26px;color:var(--mut);font-size:12px;display:flex;gap:16px;flex-wrap:wrap}
+.card{width:min(580px,93vw);max-height:92vh;overflow:auto;padding:22px 24px 20px;background:var(--glass2);border:1px solid var(--line);border-radius:22px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.card h2{font:800 32px/1 'Baloo 2',system-ui,sans-serif;margin-bottom:4px}
+.card .sub{color:var(--mut);margin-bottom:16px}
+.eyebrow{font:700 11px Inter;letter-spacing:.16em;text-transform:uppercase;color:var(--acc);margin-bottom:6px}
+.mcard{flex-direction:column;align-items:stretch;gap:2px;padding:12px 16px;border:1.5px solid var(--line);background:rgba(255,255,255,.03);margin-bottom:6px}
+.mcard .top{display:flex;align-items:center;gap:10px}
+.mcard .desc{font:500 13px Inter;color:var(--mut)}
+.mcard.focus .desc{color:#4a3a00}
+.stars{margin-left:auto;font:700 16px Inter;letter-spacing:2px;color:rgba(255,255,255,.25)}
+.stars i{font-style:normal;color:var(--acc)}
+.mcard.focus .stars{color:rgba(0,0,0,.2)}.mcard.focus .stars i{color:#7a4f00}
+.row .val{display:flex;align-items:center;gap:8px;font:600 13px Inter;margin-left:auto}
+.row .track{width:120px;height:6px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden}
+.row .track i{display:block;height:100%;background:var(--acc)}
+.row.focus .track{background:rgba(0,0,0,.15)}.row.focus .track i{background:#5f4a00}
+.row{font-size:16px;padding:9px 14px}
+.brief li{margin:6px 0 6px 18px;color:#dfe7d8}
+.btns{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+.btns .mi{flex:1;justify-content:center;background:rgba(255,255,255,.06);border-color:var(--line)}
+.btns .mi.focus{background:var(--acc);border-color:var(--acc)}
+.big{font:800 54px/1 'Baloo 2',system-ui,sans-serif;text-align:center}
+.bigstars{font-size:46px;text-align:center;letter-spacing:6px;color:rgba(255,255,255,.18);margin:6px 0}
+.bigstars i{font-style:normal;color:var(--acc);display:inline-block;animation:pop .4s backwards}
+@keyframes pop{from{transform:scale(0);opacity:0}}
+.stat{display:flex;justify-content:center;gap:28px;margin:8px 0 4px;color:var(--mut)}
+.stat b{display:block;color:var(--txt);font:800 24px 'Baloo 2',system-ui,sans-serif}
+.ctl{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;font-size:12.5px}
+.ctl h3{font:700 12px Inter;letter-spacing:.1em;color:var(--acc);margin-bottom:6px;text-transform:uppercase}
+.ctl div p{margin:4px 0;color:#dfe7d8}
+@media (max-width:640px){.ctl{grid-template-columns:1fr}}
+@media (max-height:430px){#toast{font-size:22px;top:36%}#obj{max-width:36vw;padding:7px 10px 9px;min-width:0}#obj .otext{font-size:14px}#obj .otext div{font-size:11px!important;line-height:1.3!important}#compass{display:none}#pose{font-size:9px;padding:6px 8px;gap:6px}#att{width:44px;height:44px}#pauseBtn{top:auto;bottom:14px;right:14px}#limbs{transform:translateX(-50%) scale(.74);transform-origin:bottom center;bottom:6px}#hint{bottom:86px;font-size:11.5px;padding:5px 10px}}
+#loading{position:fixed;inset:0;z-index:40;background:#07100a;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;font:700 18px 'Baloo 2',system-ui,sans-serif}
+#loading .lb{width:200px;height:5px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
+#loading .lb i{display:block;height:100%;width:30%;background:var(--acc);animation:ld 1s infinite ease-in-out}
+@keyframes ld{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
+#rotate{position:fixed;inset:0;z-index:50;background:#07100a;display:none;align-items:center;justify-content:center;text-align:center;padding:30px;font:700 20px 'Baloo 2',system-ui,sans-serif}
+@media (orientation:portrait) and (pointer:coarse){#rotate.need{display:flex}}
+#uw{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 30%,rgba(40,120,130,.10),rgba(6,40,50,.55));opacity:0;transition:opacity .25s}
+#dmg{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(200,20,10,.75) 100%);opacity:0;transition:opacity .15s}
+#sleepFade{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .8s}
+#surv{position:absolute;left:14px;bottom:14px;padding:9px 12px;display:flex;flex-direction:column;gap:5px;min-width:190px}
+#surv .row2{display:flex;align-items:center;gap:8px;font:700 10px Inter;letter-spacing:.08em;color:var(--mut)}
+#surv .row2 span{width:52px}
+#surv .m{flex:1;height:7px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden}
+#surv .m i{display:block;height:100%;width:50%;transition:width .3s}
+#surv .clock{display:flex;justify-content:space-between;font:700 13px 'Baloo 2',system-ui,sans-serif;color:var(--txt);margin-bottom:2px}
+#surv .low{animation:pulse 0.8s infinite}
+@keyframes pulse{50%{opacity:.35}}
+#oxy{position:absolute;left:50%;top:58%;transform:translateX(-50%);width:160px;height:8px;border-radius:4px;background:rgba(255,255,255,.15);overflow:hidden;display:none}
+#oxy i{display:block;height:100%;background:#7fd8ff}
+#held{position:absolute;right:14px;bottom:14px;padding:8px 12px;display:flex;gap:10px;align-items:center;font:600 12px Inter}
+#held .slot{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:54px;opacity:.45}
+#held .slot.on{opacity:1}
+#held .ic{font-size:22px;line-height:24px;height:24px}
+#held .lb{font:700 10px Inter;color:var(--mut)}
+#held .acts{display:flex;flex-direction:column;gap:3px;font:600 11px Inter;color:#dfe7d8}
+#tUse{right:196px;bottom:22px;width:58px;height:58px}
+#tThrow{right:30px;bottom:186px;width:50px;height:50px;font-size:10px}
+body.touch #surv{left:auto;right:150px;bottom:auto;top:10px;transform:scale(.8);transform-origin:right top}
+body.touch #held{bottom:auto;top:110px;right:14px;transform:scale(.85);transform-origin:right top}
+@media (max-height:430px){#surv{transform:scale(.8);transform-origin:left bottom}#held{transform:scale(.85);transform-origin:right bottom}}
+.big.red{color:#ff8a7a}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="uw"></div><div id="vig"></div><div id="cvig"></div><div id="dmg"></div><div id="sleepFade"></div>
+  <div id="flash"></div>
+  <div id="wp"><div class="d"></div><div class="a"></div><span id="wpd"></span></div>
+  <div id="obj" class="glass"><div class="mname" id="oName">Training</div><div class="otext" id="oText">—</div><div class="oprog" id="oProg"></div><div class="bar"><i id="oBar"></i></div></div>
+  <canvas id="compass" width="560" height="60"></canvas>
+  <div id="pose" class="glass"><canvas id="att" width="124" height="124"></canvas><div id="poseTxt"></div></div>
+  <div id="cross"></div>
+  <div id="hint" class="glass"><span class="st" id="hState">GROUND</span><span id="hText"></span></div>
+  <div id="limbs" class="glass"><div class="torso"></div>
+    <div class="chip" id="c0"></div><div class="chip r" id="c1"></div>
+    <div class="chip" id="c2"></div><div class="chip r" id="c3"></div>
+  </div>
+  <div id="toast"></div>
+  <div id="oxy"><i></i></div>
+  <div id="surv" class="glass hidden"><div class="clock"><span id="sDay">Day 1</span><span id="sClock">07:30</span></div>
+    <div class="row2"><span>HEALTH</span><div class="m"><i id="mH" style="background:#ff6b5b"></i></div></div>
+    <div class="row2"><span>FOOD</span><div class="m"><i id="mF" style="background:#ffb547"></i></div></div>
+    <div class="row2"><span>WATER</span><div class="m"><i id="mW" style="background:#5ec8ff"></i></div></div>
+    <div class="row2"><span>STAMINA</span><div class="m"><i id="mS" style="background:#e6e86a"></i></div></div></div>
+  <div id="held" class="glass hidden"><div class="slot" id="hL"><div class="ic"></div><div class="lb">LEFT</div></div><div class="slot" id="hR"><div class="ic"></div><div class="lb">RIGHT</div></div><div class="acts" id="hActs"></div></div>
+  <div id="pauseBtn" class="glass"><svg viewBox="0 0 16 16"><rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/></svg></div>
+</div>
+
+<div id="touch" class="hidden">
+  <div id="stickHint">MOVE</div><div id="stickBase"></div><div id="stickKnob"></div>
+  <div class="tb" id="tLH" data-limb="0"></div><div class="tb" id="tRH" data-limb="1"></div>
+  <div class="tb" id="tLF" data-limb="2"></div><div class="tb" id="tRF" data-limb="3"></div>
+  <div class="tb" id="tAll">GRAB<br>ALL</div>
+  <div class="tb" id="tDrop">LET<br>GO</div>
+  <div class="tb" id="tLeap">LEAP</div>
+  <div class="tb" id="tUse">USE<br>EAT</div>
+  <div class="tb" id="tThrow">THROW</div>
+</div>
+
+<div id="title" class="screen hidden"><div class="tleft">
+  <div class="logo">MONKEY<span>SIMULATOR</span></div>
+  <div class="tag">Four limbs, one island. Climb cliffs, swing through the canopy, swim the river, crack coconuts — and try to survive the night.</div>
+  <div class="menu">
+    <div class="mi" data-act="training">Training <small>Climb, swing, leap</small></div>
+    <div class="mi" data-act="skills">Jungle Skills <small>Food, water, swimming</small></div>
+    <div class="mi" data-act="missions">Missions <small id="tStars">0 / 12 ★</small></div>
+    <div class="mi" data-act="survival">Survival <small id="tSurv">How long can you last?</small></div>
+    <div class="mi" data-act="free">Free Roam <small>The whole island</small></div>
+    <div class="mi" data-act="settings">Settings</div>
+    <div class="mi" data-act="howto">Controls</div>
+  </div>
+  <div class="foot" id="tFoot"></div>
+</div></div>
+
+<div id="missions" class="screen center hidden"><div class="card">
+  <div class="eyebrow">Missions</div><h2>Pick a challenge</h2><div class="sub">Beat the clock for more stars. Finish Training first if you're new.</div>
+  <div id="mList"></div>
+  <div class="btns"><div class="mi" data-act="back">Back</div></div>
+</div></div>
+
+<div id="brief" class="screen center hidden"><div class="card">
+  <div class="eyebrow" id="bEye">Mission</div><h2 id="bName">—</h2><div class="sub" id="bDesc"></div>
+  <ul class="brief" id="bTips"></ul>
+  <div class="btns"><div class="mi" data-act="start">Start</div><div class="mi" data-act="back">Back</div></div>
+</div></div>
+
+<div id="pause" class="screen center hidden"><div class="card" style="width:min(380px,92vw)">
+  <div class="eyebrow">Paused</div><h2 id="pName">—</h2><div class="sub" id="pObj"></div>
+  <div class="menu">
+    <div class="mi" data-act="resume">Resume</div>
+    <div class="mi" data-act="restart">Restart</div>
+    <div class="mi" data-act="settings">Settings</div>
+    <div class="mi" data-act="howto">Controls</div>
+    <div class="mi" data-act="quit">Quit to title</div>
+  </div>
+</div></div>
+
+<div id="settings" class="screen center hidden"><div class="card">
+  <div class="eyebrow">Settings</div><h2>Make it yours</h2><div class="sub">←/→ or click to change.</div>
+  <div id="sList"></div>
+  <div class="btns"><div class="mi" data-act="back">Done</div></div>
+</div></div>
+
+<div id="howto" class="screen center hidden"><div class="card" style="width:min(760px,94vw)">
+  <div class="eyebrow">Controls</div><h2>How to monkey</h2><div class="sub">Grab with any limb in reach — chips turn green when they can. Hands grab what you look at, including food. A hand holding something can't grip. Swim by moving in water; look down to dive.</div>
+  <div class="ctl">
+    <div><h3>Controller</h3><p><kbd class="g pad">L-stick</kbd> move · climb · swing</p><p><kbd class="g pad">R-stick</kbd> look</p><p><kbd class="g pad">LB</kbd><kbd class="g pad">RB</kbd> left / right hand</p><p><kbd class="g pad">LT</kbd><kbd class="g pad">RT</kbd> left / right foot</p><p><kbd class="g pad">X</kbd> grab with everything</p><p><kbd class="g pad">A</kbd> leap / jump · <kbd class="g pad">B</kbd> let go</p><p><kbd class="g pad">L3</kbd> gallop · <kbd class="g pad">R3</kbd> level head</p><p><kbd class="g pad">Y</kbd> use · eat · drink · smash</p><p><kbd class="g pad">D-pad ↓</kbd> throw · <kbd class="g pad">D-pad ←→</kbd> head tilt</p><p>Hand button while holding: drop</p><p><kbd class="g pad">Start</kbd> pause · <kbd class="g pad">View</kbd> readout</p></div>
+    <div><h3>Keyboard + mouse</h3><p><kbd class="g">W A S D</kbd> move</p><p><kbd class="g">Mouse</kbd> or <kbd class="g">Arrows</kbd> look</p><p><kbd class="g">Q</kbd><kbd class="g">E</kbd> or mouse buttons: hands</p><p><kbd class="g">Z</kbd><kbd class="g">C</kbd> feet</p><p><kbd class="g">F</kbd> grab with everything</p><p><kbd class="g">Space</kbd> leap · <kbd class="g">X</kbd> let go</p><p><kbd class="g">Shift</kbd> gallop</p><p><kbd class="g">R</kbd> use · eat · drink · smash</p><p><kbd class="g">T</kbd> throw · hand key while holding: drop</p><p><kbd class="g">[</kbd><kbd class="g">]</kbd> head tilt · <kbd class="g">-</kbd><kbd class="g">=</kbd> FOV</p><p><kbd class="g">P</kbd> / <kbd class="g">Esc</kbd> pause · <kbd class="g">V</kbd> readout</p></div>
+    <div><h3>Touch</h3><p>Left thumb: drag to move</p><p>Right thumb: drag to look</p><p>Tap a hand / foot to grab, tap again to let go</p><p><b>GRAB ALL</b> grabs with every limb in reach</p><p><b>LEAP</b> jumps or launches you off a branch</p><p><b>LET GO</b> drops everything</p><p><b>USE</b> eats, drinks, smashes coconuts · <b>THROW</b> throws what you hold</p><p>Landscape works best</p></div>
+  </div>
+  <div class="btns"><div class="mi" data-act="back">Back</div></div>
+</div></div>
+
+<div id="result" class="screen center hidden"><div class="card" style="width:min(440px,92vw);text-align:center">
+  <div class="eyebrow" id="rEye">Mission complete</div>
+  <div class="big" id="rTitle">Nice swing!</div>
+  <div class="bigstars" id="rStars"></div>
+  <div class="stat" id="rStat"></div>
+  <div class="btns"><div class="mi" data-act="next">Next</div><div class="mi" data-act="retry">Retry</div><div class="mi" data-act="quit">Title</div></div>
+</div></div>
+
+<div id="fail" class="screen center hidden"><div class="card" style="width:min(420px,92vw);text-align:center">
+  <div class="eyebrow" style="color:var(--bad)">Mission failed</div>
+  <div class="big" id="fTitle">Oops</div><div class="sub" id="fWhy" style="margin-top:8px"></div>
+  <div class="btns"><div class="mi" data-act="retry">Retry</div><div class="mi" data-act="quit">Title</div></div>
+</div></div>
+
+<div id="dead" class="screen center hidden"><div class="card" style="width:min(440px,92vw);text-align:center">
+  <div class="eyebrow" style="color:var(--bad)">You died</div>
+  <div class="big red" id="dTitle">Taken by the jungle</div><div class="sub" id="dWhy" style="margin-top:8px"></div>
+  <div class="stat" id="dStat"></div>
+  <div class="btns"><div class="mi" data-act="retry">Try again</div><div class="mi" data-act="quit">Title</div></div>
+</div></div>
+
+<div id="focusTip" class="glass hidden">Click the game to use the keyboard</div>
+<div id="loading"><div>Growing the jungle…</div><div class="lb"><i></i></div></div>
+<div id="rotate">🐒<br>Turn your phone sideways<br>for the best swing.</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
