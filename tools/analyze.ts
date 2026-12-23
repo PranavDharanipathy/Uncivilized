@@ -16,7 +16,7 @@ const m: Record<string, unknown> = {
   physicsConstants: count(ledger.entries.map(e => e.status)), sourceGrades: count(sources.map(s => s.grade)), lastVerify: verify ? { when: verify.when, verdict: verify.verdict, seconds: Object.fromEntries(verify.rows.map((r: any) => [r.stage, r.seconds])) } : 'never run',
 };
 if (process.argv.includes('--bench')) {   // the GPU changes clock speed by itself, so one reading means little
-  const g = await Lab.open({ size: '1920x1080' }), fps: number[] = []; g.send('set quality ultra'); g.send('start canopy'); await g.step(60);
+  const g = await Lab.open({ size: '1920x1080', draw: true }), fps: number[] = []; g.send('set quality ultra'); g.send('start canopy'); await g.step(60);
   for (let i = 0; i < 15; i++) fps.push((await g.bench(200)).fps);
   fps.sort((a, b) => a - b); m.ultra1080p = { medianFps: fps[7], lowest: fps[0], highest: fps[14], runs: fps.length, gpu: g.s.gpu }; await g.close();
 }

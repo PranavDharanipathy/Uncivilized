@@ -12,12 +12,12 @@ static double noise(double u, double v, int nu, int nv, int seed) {   // value n
 static double rough(double u, double v, int nu, int nv, int seed, int octaves) {
   double s = 0, a = 0.5, n = 0; for (int k = 0; k < octaves; k++) { s += a * noise(u, v, nu << k, nv << k, seed + k); n += a; a *= 0.5; } return s / n;
 }
-struct Near { double f1, f2, id; };
+struct Near { double f1, f2, id, dy; };   // dy: how far below its point, in cells
 static Near nearest(double u, double v, int nu, int nv, int seed) {   // distance to the nearest two of a scatter of points
-  const double x = u * nu, y = v * nv; const int i = (int)floor(x), j = (int)floor(y); Near r{9, 9, 0};
+  const double x = u * nu, y = v * nv; const int i = (int)floor(x), j = (int)floor(y); Near r{9, 9, 0, 0};
   for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) {
     const int p = wrap(i + a, nu), q = wrap(j + b, nv); const double d = hypot(i + a + cell(p, q, seed) - x, j + b + cell(p, q, seed + 1) - y);
-    if (d < r.f1) { r.f2 = r.f1; r.f1 = d; r.id = cell(p, q, seed + 2); } else r.f2 = std::min(r.f2, d);
+    if (d < r.f1) { r.f2 = r.f1; r.f1 = d; r.id = cell(p, q, seed + 2); r.dy = j + b + cell(p, q, seed + 1) - y; } else r.f2 = std::min(r.f2, d);
   }
   return r;
 }
@@ -31,17 +31,31 @@ static Field furrowedBark() {   // fissured: long ridges that split apart and jo
       const double flat = smooth(0.45, 0.85, ridge), cross = smooth(0.6, 0.9, noise(w, v, 9, 30, 17));
     return 0.62 * flat * (0.85 + 0.15 * rough(w, v, 40, 8, 19, 3)) + 0.22 * pow(ridge, 3) - 0.18 * cross * flat + 0.08 * rough(u, v, 60, 60, 23, 2); });
 }
-static Field smoothBark() {   // thin, tight bark: fine wrinkles, faint vertical streaks and short raised dashes across it, the pores it breathes through
+// thin, tight bark: the trunk widened under it, so what marks it runs along the trunk - fine streaks and hair cracks - with a few short raised dashes across it, the
+// pores it breathes through. Nothing in it runs round the trunk in bands: that read as rings turned on a lathe.
+static Field smoothBark() {
   return each([](double u, double v) {
     const double x = u * 16, y = v * 44; const int i = (int)floor(x), j = (int)floor(y); double dash = 0;
-    for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) { const int p = wrap(i + a, 16), q = wrap(j + b, 44); if (cell(p, q, 29) > 0.55) continue;
+    for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) { const int p = wrap(i + a, 16), q = wrap(j + b, 44); if (cell(p, q, 29) > 0.22) continue;
       const double cx = i + a + cell(p, q, 30), cy = j + b + cell(p, q, 31);
-      dash = std::max(dash, exp(-sq((x - cx) / 0.32) - sq((y - cy) / 0.09))); }
-    return 0.55 + 0.12 * rough(u, v, 6, 3, 31, 4) + 0.06 * rough(u, v, 40, 4, 33, 2) + 0.07 * dash + 0.04 * sin(v * 90 + 4 * noise(u, v, 8, 8, 35)); });
+      dash = std::max(dash, exp(-sq((x - cx) / 0.2) - sq((y - cy) / 0.09))); }
+    // hair cracks: short, thin and along the trunk. (A level line of noise closes on itself, and drew diamond-shaped slits.)
+    const double w = u + 0.03 * (rough(u, v, 3, 2, 35, 3) - 0.5), X = w * 24, Y = v * 5; const int ci = (int)floor(X), cj = (int)floor(Y); double crack = 0;
+    for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) { const int p = wrap(ci + a, 24), q = wrap(cj + b, 5); if (cell(p, q, 37) > 0.3) continue;
+      crack = std::max(crack, exp(-sq((X - (ci + a + cell(p, q, 38))) / 0.09) - sq((Y - (cj + b + cell(p, q, 39))) / 0.3))); }
+    return 0.6 + 0.12 * rough(u, v, 6, 3, 31, 4) + 0.1 * rough(w, v, 44, 4, 33, 3) + 0.05 * dash - 0.22 * crack; });
 }
-static Field flakyBark() {   // a spruce: thin round scales lifting at their lower edges
-  return each([](double u, double v) { const Near s = nearest(u, v, 12, 14, 37); const double lift = smooth(0.0, 0.5, s.f1) * (0.5 + 0.5 * s.id);
-    return 0.25 + 0.55 * (1 - s.f1) * (0.7 + 0.3 * s.id) * smooth(0.0, 0.08, s.f2 - s.f1) + 0.12 * lift + 0.08 * rough(u, v, 50, 50, 39, 2); });
+// scaly bark: thin plates, longer than they are wide, that overlap like worn shingles. Each lies at its own height, is torn at the edges and lifts at its lower end, and
+// where one has dropped a younger, smoother layer shows. What parts two plates is a step and only here and there a crack: an even dark line round each reads as cobbles.
+static Field flakyBark() {
+  return each([](double u, double v) {
+    const double w = u + 0.05 * (rough(u, v, 5, 4, 36, 4) - 0.5) + 0.012 * (rough(u, v, 40, 30, 41, 2) - 0.5), z = v + 0.09 * (rough(u, v, 6, 5, 40, 4) - 0.5)
+      + 0.014 * (rough(u, v, 40, 40, 42, 2) - 0.5);
+    const Near s = nearest(w, z, 11, 5, 37), t = nearest(w, z, 23, 11, 43); const double gone = smooth(0.70, 0.74, s.id), gap = smooth(0.0, 0.05, s.f2 - s.f1);
+    const double plate = 0.34 + 0.30 * s.id + 0.20 * clamp(s.dy, -0.6, 0.8), flake = 0.10 * t.id + 0.07 * clamp(t.dy, -0.6, 0.8);
+    const double under = 0.20 + 0.05 * rough(w, z, 18, 5, 44, 3), split = (1 - gap) * smooth(0.4, 0.62, noise(u, v, 9, 6, 45));
+    return lerp(0.44, lerp(plate + flake, under + 0.4 * flake, gone), smooth(0.0, 0.07, s.f2 - s.f1) * lerp(0.7, 1, smooth(0.0, 0.1,
+      t.f2 - t.f1))) - 0.22 * split + 0.07 * (rough(w, v, 60, 14, 39, 3) - 0.5); });
 }
 static Field thatch() {   // old grass under new: blades lying every way, roots and dead stems
   Field h = each([](double u, double v) { return 0.2 * rough(u, v, 16, 16, 221, 3); }); Dice d(15);
@@ -136,6 +150,14 @@ static Field plumage() {   // feathers overlapping like tiles, each with its sha
       float& o = h[wrap((int)cy + y, N) * N + wrap((int)cx + x, N)]; o = std::max(o, (float)z); } }
   return h;
 }
+// The heights of the four kinds of bark, kept small (128 a side, the level the outline of a trunk is drawn from), so that an animal can stand on the bark that is seen.
+static std::vector<uint8_t> BARK[4];
+double barkHeight(int kind, double u, double v) {   // 0 at the bottom of the deepest furrow, 1 on the highest ridge; u and v in tiles
+  const auto& B = BARK[kind]; if (B.empty()) return 1; constexpr int S = 128; u = (u - floor(u)) * S - 0.5; v = (v - floor(v)) * S - 0.5;
+    const int x = (int)floor(u), y = (int)floor(v);
+  auto at = [&](int i, int j) { return B[wrap(j, S) * S + wrap(i, S)] / 255.0; }; const double a = u - x, b = v - y;
+  return (at(x, y) * (1 - a) + at(x + 1, y) * a) * (1 - b) + (at(x, y + 1) * (1 - a) + at(x + 1, y + 1) * a) * b;
+}
 void buildReliefs() {
   Field (*const MAKE[])() = {furrowedBark, ringedBark, stone, soil, litter, sand, snow, leaf, fur, husk, scales, rind, plumage, smoothBark, flakyBark, thatch, pebbles};
     constexpr int K_ = (int)std::size(MAKE);
@@ -152,5 +174,11 @@ void buildReliefs() {
       const double du = (at(x + 1, y) - at(x - 1, y)) * N / 2, dv = (at(x, y + 1) - at(x, y - 1)) * N / 2; p[0] = pack(du / 48 * 0.5 + 0.5); p[1] = pack(dv / 48 * 0.5 + 0.5);
       p[2] = pack(at(x, y)); p[3] = pack(0.72 + (at(x, y) - b[y * N + x]) * 2.2); }
   });
-  for (auto& t : crew) t.join(); gfxReliefs(out, N); for (auto& o : out) std::vector<uint8_t>().swap(o);   // the card has them now
+  for (auto& t : crew) t.join();
+  const int KINDS[4] = {0, 13, 14, 1}; for (int k = 0; k < 4; k++) { constexpr int S = 128, Q = N / S; const auto& from = out[KINDS[k]]; BARK[k].resize(S * S);
+    /* barkLayer in shaders.hlsl */
+    for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) { int sum = 0;
+      for (int j = 0; j < Q; j++) for (int i = 0; i < Q; i++) sum += from[((size_t)(y * Q + j) * N + x * Q + i) * 4 + 2];
+      BARK[k][y * S + x] = (uint8_t)(sum / (Q * Q)); } }
+  gfxReliefs(out, N); for (auto& o : out) std::vector<uint8_t>().swap(o);   // the card has them now
 }

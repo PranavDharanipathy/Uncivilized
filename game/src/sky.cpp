@@ -6,14 +6,16 @@
 
 Tod TOD;
 // ================================================================= particles
-static PointSet partSet, flakeSet, dripSet, cloudSet; static struct Speck { V p, v; double life = 0, g = 1; } PT[700]; static int ptK = 0;
+static PointSet partSet, flakeSet, dripSet, cloudSet, splashSet; static struct Speck { V p, v; double life = 0, g = 1; } PT[700]; static int ptK = 0;
 struct Drop { V p, v; double life = 0; }; static Drop drips[160]; static int dripK = 0;
+constexpr int SPRAYS = 3000; static struct Spray { V v; double life = 0, floor_ = 0; } SPR[SPRAYS]; static int sprK = 0;   // what raindrops throw up where they land
 struct Stain { V p; double age = 0, mass = 0, var = 0.02; }; static std::vector<Stain> stains;   // blood in water
 
 void initSky() {
   partSet.d.assign(700, {{0, -999, 0}, 0.06f, {1, 1, 1, 1}}); flakeSet.d.assign(1500, {{0, -999, 0}, 0.035f, {1, 1, 1, 0.9f}});
     dripSet.d.assign(160, {{0, -999, 0}, 0.035f, {0.75f, 0.85f, 0.9f, 0.8f}});
-  for (PointSet* s : {&partSet, &flakeSet, &dripSet, &cloudSet}) pointSets.push_back(s);
+  splashSet.d.assign(SPRAYS, {{0, -999, 0}, 0.012f, {1, 1, 1, 1}});
+  for (PointSet* s : {&partSet, &flakeSet, &dripSet, &cloudSet, &splashSet}) pointSets.push_back(s);
 }
 void emitP(const V& at, int count, double sp, uint32_t color, double upk, double grav) {
   const Color c(color);
@@ -23,7 +25,6 @@ void emitP(const V& at, int count, double sp, uint32_t color, double upk, double
     d[0] = (float)c.r; d[1] = (float)c.g; d[2] = (float)c.b; ptK = (ptK + 1) % 700;
   }
 }
-void splash(const V& at, double s) { stir(at, -0.02 - s * 0.012, 0.25 + s * 0.03); emitP(at, (int)std::min(60.0, 8 + s * 6), 1.2 + s * 0.4, 0xd8eef0, 1.6); AU.splash(s); }
 void bleedInto(const V& at, double ml) {   // a puff of blood that the water will carry off and thin out
   if (!stains.empty() && stains.back().age < 0.25 && stains.back().p.distanceTo(at) < 0.3) { stains.back().mass += ml; return; }
     if (stains.size() > 220) stains.erase(stains.begin()); stains.push_back({at, 0, ml, 0.02});
@@ -57,20 +58,53 @@ static bool sheltered(const V& p) {
     return i >= 0 && j >= 0 && i < SHN && j < SHN && p.y < shTop[j * SHN + i];
 }
 double fallSpeed(double mm) { return std::max(0.2, 9.65 - 10.3 * exp(-0.6 * mm)); }   // terminal speed of a raindrop by its diameter (Atlas, Srivastava and Sekhon 1973)
+static void spray(const V& at, int count, double up, double out, const Color& c, float size) {
+  for (int i = 0; i < count; i++) { Spray& q = SPR[sprK]; const double a = rnd() * 6.2832, o = out * rnd(), u = rnd(); q.v.set(cos(a) * o, up * (0.3 + 0.7 * u * u), sin(a) * o);
+    q.life = 0.8; q.floor_ = at.y - 0.03; PointV& d = splashSet.d[sprK]; d.p[0] = (float)at.x; d.p[1] = (float)at.y; d.p[2] = (float)at.z; d.size = size;
+    d.c[0] = (float)c.r; d.c[1] = (float)c.g; d.c[2] = (float)c.b; d.c[3] = 0.5f; sprK = (sprK + 1) % SPRAYS; }
+}
+void toss(const V& at, const V& v, double life, float size, double floor_, float bright) {   // one drop of water or fleck of foam on its way through the air
+  Spray& q = SPR[sprK]; q.v = v; q.life = life; q.floor_ = floor_; PointV& d = splashSet.d[sprK]; const float lit = (float)(0.1 + 0.9 * (1 - TOD.night)) * bright;
+    sprK = (sprK + 1) % SPRAYS;
+  d = {{(float)at.x, (float)at.y, (float)at.z}, size, {0.80f * lit, 0.86f * lit, 0.88f * lit, 0.7f}}; }
+// A drop lands (research note 2026-12-21-grass-soil-rain). On bare soil it digs a small crater and throws grains of the soil itself, as much as 0.6 m up and
+// 1.5 m sideways, further for a bigger drop (C81). On standing water it raises a crown and a jet that sheds droplets (C85). The mat of dead leaves under
+// trees takes the blow, and no soil flies (C88): soilShare is the part of the ground that is not under that mat.
+static void dropLands(const V& hit, double mm, bool water, double soilShare, const Color& grain, const Color& bead) {
+  const double k = clamp(mm / 4, 0.25, 1); if (!water && rnd() < soilShare) spray(hit, 3, 3.4 * k, 2.1 * k, grain, 0.011f);
+  spray(hit, water ? 4 : 3, (water ? 3.0 : 2.4) * k, (water ? 0.5 : 0.9) * k, bead, 0.012f);
+}
+static void updateSpray(double dt) {
+  for (int i = 0; i < SPRAYS; i++) { Spray& q = SPR[i]; if (q.life <= 0) continue; float* p = splashSet.d[i].p; q.life -= dt; q.v.y -= 9.8 * dt; p[0] += (float)(q.v.x * dt);
+    p[1] += (float)(q.v.y * dt); p[2] += (float)(q.v.z * dt); if (q.life <= 0 || p[1] < q.floor_) { q.life = 0; p[1] = -999; } }
+}
 static void updateRain(double dt, const V& cam, const V& wind) {
   static std::vector<V> at; static std::vector<double> size; const double BX = 26, BY = 18; const int N = 2000;
-  if (at.empty()) for (int i = 0; i < N; i++) { const double a = rnd(), b = rnd(), c = rnd(); at.push_back({a * BX, b * BY, c * BX}); size.push_back(0.9 + 3 * pow(rnd(), 2)); }
+  if (at.empty()) for (int i = 0; i < N; i++) { const double a = rnd(), b = rnd(), c = rnd(); at.push_back({a * BX, b * BY, c * BX}); size.push_back(0.4 + 1.6 * pow(rnd(), 1.5)); }
   const double in = waterInfo(cam.x, cam.z).y > cam.y || caveShade(cam) > 0.15 ? 0 : 1; rainOpacity = WX.rain > 0.02 ? (0.26 + WX.rain * 0.3) * in : 0; if (WX.rain <= 0.02) return;
-  const int live = (int)(N * clamp(WX.rain * 1.1, 0.1, 1)); rainLines.d.assign((size_t)live * 2, {{0, -999, 0}, 0, {1, 1, 1, 1}}); mapShelter(cam, dt); static int spl = 0;
+  const int live = (int)(N * clamp(WX.rain * 1.1, 0.1, 1)); rainLines.d.assign((size_t)live * 2, {{0, -999, 0}, 0, {1, 1, 1, 1}}); mapShelter(cam, dt);
+  // Heavier rain has bigger drops, not just more of them: the size that splits the water in half is 0.9 R^0.21 mm at R mm/h, 0.9 mm in drizzle and 2 mm in a
+  // downpour (C76, C78); each streak keeps its place in that spread. What the ground is here is asked four times a second.
+  const double d0 = 0.9 * pow(std::max(1.0, WX.rain * FULL_RAIN_MMH), 0.21), lit = 0.1 + 0.9 * (1 - TOD.night); static double kindW[4], since = 9; static Color soilC;
+  if ((since += dt) > 0.25) { since = 0; groundKind(cam.x, cam.z, kindW); soilC = soilOf(climeAt(cam.x, cam.z)).c; }
+  const double puddles = 0.3 * (kindW[0] * WX.pond[0] + kindW[1] * WX.pond[1]) / PUDDLE_MM, soilShare = (1 - kindW[3]) * 0.6;
+  const Color grain(soilC.r * 0.55 * lit, soilC.g * 0.55 * lit, soilC.b * 0.55 * lit), bead(0.6 * lit, 0.66 * lit, 0.69 * lit);
+  auto lands = [&](V hit, double mm) { const Water w = waterInfo(hit.x, hit.z); const bool water = w.y > hit.y || rnd() < puddles; if (w.y > hit.y) hit.y = w.y;
+    hit.y += 0.02; dropLands(hit, mm, water, soilShare, grain, bead); };
   for (int i = 0; i < live; i++) {
-    V& o = at[i]; const V v{wind.x, -fallSpeed(size[i]) + wind.y * 0.5, wind.z}; o.addScaledVector(v, dt); V p; auto wrap = [](double q, double c, double b) {
+    const double mm = clamp(d0 * size[i], 0.3, 5.5); V& o = at[i]; const V v{wind.x, -fallSpeed(mm) + wind.y * 0.5, wind.z}; o.addScaledVector(v, dt); V p;
+      auto wrap = [](double q, double c, double b) {
       return c + fmod(fmod(q - c + b / 2, b) + b, b) - b / 2; };
     p.set(wrap(o.x, cam.x, BX), wrap(o.y, cam.y + 3, BY), wrap(o.z, cam.z, BX)); if (sheltered(p) && (i % 10)) continue;   // leaves catch nine drops in ten; the rest come through
-    const double g = H(p.x, p.z); if (p.y < g) { if (p.y > g - 0.35 && (spl++ % 5) == 0 && in > 0) { const V hit{p.x, g + 0.02, p.z}; emitP(hit, 2, 0.9, 0xb8ccd4, 1.3, 1.4); }
-      continue; }
-    const double len = 0.016 + 0.004 * size[i]; rainLines.d[i * 2].p[0] = (float)p.x; rainLines.d[i * 2].p[1] = (float)p.y; rainLines.d[i * 2].p[2] = (float)p.z;
+    const double g = H(p.x, p.z); if (p.y < g) { if (p.y > g - 0.35 && in > 0) lands({p.x, g, p.z}, mm); continue; }
+    const double len = 0.016 + 0.004 * mm; rainLines.d[i * 2].p[0] = (float)p.x; rainLines.d[i * 2].p[1] = (float)p.y; rainLines.d[i * 2].p[2] = (float)p.z;
       auto& e = rainLines.d[i * 2 + 1]; e.p[0] = (float)(p.x - v.x * len); e.p[1] = (float)(p.y - v.y * len); e.p[2] = (float)(p.z - v.z * len);
   }
+  // A streak stands for hundreds of drops: at 10 mm/h about 660 land on each square metre every second (C79). Round the eye more of the landings are shown,
+  // thickest close by; still a small part of the real number.
+  static double owed = 0; owed += dt * 5000 * WX.rain * in;
+  for (; owed >= 1; owed -= 1) { const double a = rnd() * 6.2832, r = 4.5 * rnd(), spread = 0.4 + 1.6 * pow(rnd(), 1.5); V hit{cam.x + cos(a) * r, cam.y, cam.z + sin(a) * r};
+    const bool roofed = sheltered(hit); if (roofed && rnd() < 0.9) continue; hit.y = H(hit.x, hit.z); lands(hit, clamp(d0 * spread, 0.3, 5.5)); }
 }
 static void updateSnow(double dt, const V& cam, const V& wind, double t) {
   static std::vector<V> at; const int N = (int)flakeSet.d.size(); if (at.empty()) for (int i = 0; i < N; i++) { const double a = rnd(), b = rnd(), c = rnd();
@@ -98,7 +132,7 @@ static void updateDrips(double dt, const V& cam) {   // what the leaves caught r
 void updateParticles(double dt, const V& cam, double t) {
   for (int i = 0; i < 700; i++) { Speck& q = PT[i]; if (q.life <= 0) continue; q.life -= dt; q.v.y -= 9.8 * q.g * dt; q.p.addScaledVector(q.v, dt); if (q.life <= 0) q.p.y = -999;
     float* d = partSet.d[i].p; d[0] = (float)q.p.x; d[1] = (float)q.p.y; d[2] = (float)q.p.z; }
-  const V w = windAt(cam); updateRain(dt, cam, w); updateSnow(dt, cam, w, t); updateDrips(dt, cam); updateStains(dt);
+  const V w = windAt(cam); updateSpray(dt); updateRain(dt, cam, w); updateSnow(dt, cam, w, t); updateDrips(dt, cam); updateStains(dt); updateSplash(dt, cam);
 }
 
 // ================================================================= sun and moon
@@ -137,13 +171,15 @@ void updateSky(double dt, double shade, double under) {
     WX.snow) * 0.6);
   const double mist = c.w[(int)Bio::CloudForest] * (0.35 + 0.65 * smooth(0.4, 0.5, YEAR.year())) * 0.0035;
     FP.fogDensity = 0.00055 + 0.00035 * c.wet + mist + 0.004 * WX.rain + 0.007 * WX.snow + 0.0003 * TOD.night;
-  const double cave = caveShade(FP.camPos); if (under > 0) { double k = exp(-under * 0.25) * (0.25 + 0.75 * day) * (1 - cave * 0.9); fg = Color(0.02 * k, 0.16 * k, 0.18 * k);
+  const double cave = caveShade(FP.camPos); if (under > 0) { double k = exp(-under * 0.25) * (0.25 + 0.75 * day) * (1 - cave * 0.9);
+    fg = Color(FP.murk.r * k, FP.murk.g * k, FP.murk.b * k);
     FP.fogDensity = 0.11 + under * 0.01; } else if (cave > 0) { fg.scale(1 - cave * 0.97); FP.fogDensity *= 1 - cave * 0.5; } FP.fog = fg; FP.under = under;
   FP.skySun = TOD.sunDir; FP.moonDir = TOD.moonDir; FP.moonVis = moonUp * lerp(0.35, 1, TOD.night); FP.moonBright = TOD.moonLit; FP.turbidity = 3.2 + WX.storm * 6;
     FP.cover = TOD.cover; FP.skyTime = gameTime + TOD.h * 500; FP.skySunCol = TOD.sunCol; FP.skySunCol.scale(above * 0.9 + 0.05); FP.skyAmb = ac;
   // the drier the air, the higher it must rise before it condenses
   FP.cloudX += WX.windX * 2.4 * dt; FP.cloudZ += WX.windZ * 2.4 * dt; FP.storm = WX.storm; FP.cloudBase = 560 + 900 * (1 - c.wet) + 120 * vnoise(gameTime * 0.003, 2);
-  FP.wind = windAt({FP.camPos.x, H(FP.camPos.x, FP.camPos.z) + 3, FP.camPos.z}); FP.wet = WX.soaked; FP.rain = WX.rain; FP.snow = white;
+  FP.wind = windAt({FP.camPos.x, H(FP.camPos.x, FP.camPos.z) + 3, FP.camPos.z}); FP.blown.addScaledVector(FP.wind, dt); FP.wet = WX.soaked; FP.rain = WX.rain; FP.snow = white;
+  for (int k = 0; k < 4; k++) { FP.pond[k] = WX.pond[k] / PUDDLE_MM; FP.flow[k] = clamp(WX.flow[k] / RUNOFF_FULL_MMH, 0, 1); }
     FP.yearCos = cos((YEAR.year() - 0.58) * TAU);
   FP.stars = (float)(TOD.night * (1 - TOD.cover * 0.8)); const double lamps = FP.lamps.empty() ? 0 : 0.25;
   const double E = (TOD.sunI * (1 - shade * 0.85) * std::max(0.2,
@@ -152,7 +188,7 @@ void updateSky(double dt, double shade, double under) {
   TOD.exposure += (tg - TOD.exposure) * std::min(1.0, dt * (tg < TOD.exposure ? 2.5 : 0.9)); FP.exposure = TOD.exposure;   // eyes adapt fast to bright light, slowly to the dark
   FP.wSun = TOD.sunCol; FP.wSun.scale(std::min(TOD.sunI, 2.7) / 2.7); FP.wSky = Color(FP.hemiSky.r / hemiI * 1.2, FP.hemiSky.g / hemiI * 1.2, FP.hemiSky.b / hemiI * 1.3);
     FP.wHor = fg;
-  FP.wLight = (0.35 * (qualityIndex() == 2 ? 0.1 + 0.9 * day : 1) + hemiI * 0.9 + TOD.sunI * std::max(0.0, TOD.sunDir.y) * 0.45) * (1 - cave * 0.94); if (cave > 0) {
+  FP.wLight = (0.35 * (qualityIndex() >= 2 ? 0.1 + 0.9 * day : 1) + hemiI * 0.9 + TOD.sunI * std::max(0.0, TOD.sunDir.y) * 0.45) * (1 - cave * 0.94); if (cave > 0) {
     FP.wSky.scale(1 - cave * 0.95); FP.wSun.scale(1 - cave); }
 }
 std::string hhmm(double h) { h = fmod(fmod(h, 24) + 24, 24); int a = (int)h; char b[16]; snprintf(b, sizeof b, "%02d:%02d", a, (int)((h - a) * 60)); return b; }

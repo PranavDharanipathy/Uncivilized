@@ -4,7 +4,7 @@ A first-person monkey physics game for Windows: four independent limbs, an islan
 It is a native app (C++ and Direct3D 11) with its own launcher (C#). No browser, webview or runtime to install.
 
 ### Play
-Run `powershell -ExecutionPolicy Bypass -File install-command.ps1` once; after that, type `uncivilized` (or `monkey`, its old name) in any terminal; it rebuilds first when the sources are newer than the program, so it always runs the current code. Or run `dist\Uncivilized.exe`. It opens in a normal window; F11 switches to fullscreen. Keep the `dist` folder together; it can be copied anywhere. Saves and settings live in `%LOCALAPPDATA%\Uncivilized`.
+Run `powershell -ExecutionPolicy Bypass -File install-command.ps1` once; after that, type `uncivilized` in any terminal; it rebuilds first when the sources are newer than the program, so it always runs the current code. Or run `dist\Uncivilized.exe`. It opens in a normal window; F11 switches to fullscreen. Keep the `dist` folder together; it can be copied anywhere. Saves and settings live in `%LOCALAPPDATA%\Uncivilized`.
 
 ### Build
 Needs Visual Studio 2022 Build Tools with the C++ workload. The tests also need Node.js 24 or later.
@@ -24,6 +24,7 @@ Needs Visual Studio 2022 Build Tools with the C++ workload. The tests also need 
 
 ### Graphics settings
 All plants are solid 3D geometry at every setting.
+- **Photographic**: everything Ultra draws, lit by a model of the real sky, with an eye that adapts to the light. Made for a strong graphics card; chosen by the player, never the default.
 - **Ultra**: the fullest forests and meadows, shadows out to 130 m, ambient occlusion, light shafts and bloom.
 - **High**: fewer distant trees and shorter shadows, the older fog mixing, no ambient occlusion.
 - **Low**: no shadows, flat clouds, less foliage.

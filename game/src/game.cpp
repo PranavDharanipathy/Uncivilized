@@ -2,6 +2,7 @@
 #include "game.h"
 #include "audio.h"
 #include "beasts.h"
+#include "heat.h"
 #include "land.h"
 Vitals BODY; Survival SV; Game game; std::string screenName = "loading"; bool quitRequested = false, displayChanged = false;
   double toastT = 0, flashDmg = 0, sleepFade = 0, camUnder = 0; std::string toastA, toastB; static std::string prevScreen = "title";
@@ -14,7 +15,7 @@ void toastMaybe(const std::string& a, const std::string& b) { static std::string
 std::string key_(const char* a) {
   static const std::map<std::string, std::pair<const char*, const char*>> G_ = {{"move", {"WASD", "L-stick"}}, {"look", {"Mouse", "R-stick"}}, {"grabL", {"Q", "LB"}}, {"grabR",
     {"E", "RB"}}, {"footL", {"Z", "LT"}}, {"footR", {"C", "RT"}}, {"all", {"F", "X"}}, {"leap", {"Space", "A"}}, {"drop", {"X", "B"}}, {"sprint", {"Shift", "L3"}}, {"use", {"R",
-    "Y"}}, {"throw", {"T", "D-pad ↓"}}};
+    "Y"}}, {"throw", {"T", "D-pad ↓"}}, {"crouch", {"Ctrl", "D-pad ↑"}}};
   auto& p = G_.at(a); return lastDev == Dev::Pad ? std::string("[(") + p.second + ")]" : std::string("[[") + p.first + "]]";
 }
 CamPose camPose() { Euler e; e.fromQ(camQ); V u = V{0, 1, 0}.applyQuaternion(camQ); return {fmod(fmod(-e.y / D2R, 360) + 360, 360), e.x / D2R, -e.z / D2R, u.y, e.z, e.x}; }
@@ -61,13 +62,19 @@ static void updateBody_(double dt) {   // the player's body: what wounds and sic
   // wet fur does not keep the cold out
   Illness& s = BODY.ill; const double cold = smooth(7, -8, WX.temp) * (caveShade(P.x) > 0.3 ? 0.4 : 1) * (0.45 + 1.4 * P.wet);
     s.chill = clamp(s.chill + dt * (cold * 0.011 - 0.006), 0, 1);
+  // the body's own warmth: what it burns against what the air or the water takes. Below 35 degrees a body is in danger, and long before that it is slow
+  double under = 0; for (auto& cl : COLL) under += cl.sub * cl.vol;
+    const double work = P.mode == Mode::Swim ? 0.5 : INP.sprint && P.mode == Mode::Ground ? 0.8 : P.mode == Mode::Climb ? 0.4 : 0.1;
+  P.core = clamp(P.core + dt * coreChange(P.core, P.skinAir, windAt(P.x).length(), P.skinWater, under, P.wet, work * hypot(INP.lx, INP.ly)), 20, 42);
+  s.chill = clamp(s.chill + dt * smooth(35.5, 32, P.core) * 0.03, 0, 1);
   // mosquitoes
   const Clime c = climeAt(P.x.x, P.x.z); if (TOD.night > 0.6 && c.mean > 21 && s.malaria <= 0.02 && rnd() < dt * 0.00045 * (P.x.y - H(P.x.x, P.x.z) < 6 ? 1 : 0.25)) {
     s.malaria = 0.05; ev("sick", "malaria"); }
   const double ill = std::max(0.0, s.infection - 0.3) * 1.1 + std::max(0.0, s.malaria - 0.35) * 0.9 + std::max(0.0, s.parasites - 0.4) * 0.5 + std::max(0.0, s.chill - 0.5) * 1.6,
     thin = smooth(0.7, 0.45, BODY.blood) * 3; SV.health -= dt * (ill + thin);
   if (SV.health <= 0) die(thin > ill ? "blood loss" : s.chill > 0.6 ? "the cold" : s.infection >= s.malaria ? "an infected wound" : "fever"); P.legs = BODY.legs(false);
-    P.effort = 1 + 1.2 * s.worst() + (1 - BODY.blood) * 2; for (int i = 0; i < 4; i++) { P.arm[i] = BODY.use[i + 2]; P.lost[i] = BODY.lost[i + 2]; }
+    P.effort = 1 + clamp((36 - P.core) * 0.4, 0, 1.5) + 1.2 * s.worst() + (1 - BODY.blood) * 2; for (int i = 0; i < 4; i++) { P.arm[i] = BODY.use[i + 2];
+      P.lost[i] = BODY.lost[i + 2]; }
 }
 void updateSurvival(double dt) {
   if (!SV.on) { P.impact = 0; return; }
@@ -150,7 +157,7 @@ void initGame() {
     {"Smash it on the rock", [k] { return "Stand by the boulder and press " + k("use") + " a few times."; }, at(BOULDERS[0].c), what("coconut_crack", nullptr)},
     {"Drink the coconut water", [k] { return "Press " + k("use") + " again."; }, none, what("drink", "coconut")},
     {"Hang upside down", [k] { return "Jump and grab the bar with both hands, hold " + k("footL") + "+" + k("footR") + " to swing your legs up, then let go with your hands.";
-      }, at(JS.bar->c), [](TutState& c) { bool fo = (P.grips[2] || P.grips[3]) && !P.grips[0] && !P.grips[1];
+      }, at(JS.bar->c()), [](TutState& c) { bool fo = (P.grips[2] || P.grips[3]) && !P.grips[0] && !P.grips[1];
       c.inv = fo && V{0, 1, 0}.applyQuaternion(P.q).y < -0.5 && camPose().upY < 0 ? c.inv + c.dt : 0; return c.inv > 0.5; }},
     {"Swim across the pond", [] { return std::string("Walk into the water and paddle. You float — keep your head up."); }, at({POND.x + 5, POND_Y, POND.z}), [](TutState& c) {
       if (P.mode == Mode::Swim) c.swam = true; return c.swam && distXZ(P.x, {POND.x + 5, 0, POND.z}) < 1.8; }},
@@ -191,7 +198,8 @@ void startMission(std::string id) {
     finishFlag->visible = id == "canopy";
   if (id == "survival") game.fixedH.reset(); else if (id == "free") { if (S.freeTime == "cycle") game.fixedH.reset();
     else game.fixedH = S.freeTime == "day" ? 11 : S.freeTime == "sunset" ? 17.7 : 23; } else game.fixedH = M.h;
-  TOD.h = id == "survival" ? 7 : game.fixedH ? *game.fixedH : 9; SV = Survival{}; BODY = Vitals{}; P.legs = P.effort = 1; P.hidden = 0; for (int i = 0; i < 4; i++) { P.arm[i] = 1;
+  TOD.h = id == "survival" ? 7 : game.fixedH ? *game.fixedH : 9; SV = Survival{}; BODY = Vitals{}; P.legs = P.effort = 1; P.core = 38; P.hidden = 0;
+    P.crouched = false; P.low = P.twist = P.lean = 0; P.eyeNearMin = 9; P.turnT = 0; P.unwind = false; for (int i = 0; i < 4; i++) { P.arm[i] = 1;
     P.lost[i] = false; } SV.on = id == "survival"; YEAR = Calendar{}; resetWeather(240 + rnd() * 300); WX.active = SV.on || (id == "free" && S.freeTime == "cycle");
     P.stamInf = !SV.on; P.stam = 1; sleepFade = flashDmg = 0; for (auto& h : P.held) if (h) { removeItem(h); h = nullptr; } P.handLock[0] = P.handLock[1] = false;
   clearBeasts(); M.spawn(); if (SV.on) makeBeasts(); game.state = "play"; ev("mission_start", id); clearKeys(); showScreen("game");
@@ -283,15 +291,17 @@ const std::vector<SetDef> SETDEFS = {{"sens", "Look sensitivity", 'n', 0.3, 2.5,
   {"assist", "Grab assist", 'b', 0, 0, 0, {}}, {"help", "Grab target dots", 'b', 0, 0, 0, {}},
   {"readout", "Head-pose readout", 'o', 0, 0, 0, {"full", "compact", "off"}}, {"comfort", "Motion comfort mode", 'b', 0, 0, 0, {}}, {"ghost", "Ghost of best run", 'b', 0, 0, 0,
     {}}, {"haptics", "Rumble / vibration", 'b', 0, 0, 0, {}}, {"dayLen", "Day length (min)", 'o', 0, 0, 0, {"10", "20", "40"}}, {"freeTime", "Free roam time", 'o', 0, 0, 0,
-    {"cycle", "day", "sunset", "night"}}, {"quality", "Graphics", 'o', 0, 0, 0, {"ultra", "high", "low"}}, {"fullscreen", "Fullscreen", 'b', 0, 0, 0, {}}, {"vsync", "V-sync", 'b',
+    {"cycle", "day", "sunset", "night"}}, 
+    {"quality", "Graphics", 'o', 0, 0, 0, {"photo", "ultra", "high", "low"}}, {"fullscreen", "Fullscreen", 'b', 0, 0, 0, {}}, {"vsync", "V-sync", 'b',
     0, 0, 0, {}}, {"vol", "Volume", 'n', 0, 1, 0.05, {}}};
 static double* numRef(const std::string& k) { return k == "sens" ? &S.sens : k == "stab" ? &S.stab : &S.vol; }
 static bool* boolRef(const std::string& k) { static const std::map<std::string, bool*> m = {{"inv", &S.inv}, {"assist", &S.assist}, {"help", &S.help},
   {"comfort", &S.comfort}, {"ghost", &S.ghost}, {"haptics", &S.haptics}, {"fullscreen", &S.fullscreen}, {"vsync", &S.vsync}}; return m.at(k); }
 static std::string* strRef(const std::string& k) { return k == "gripMode" ? &S.gripMode : k == "readout" ? &S.readout : k == "freeTime" ? &S.freeTime : &S.quality; }
-double settingNum(const std::string& k) { return *numRef(k); } int qualityIndex() { return S.quality == "ultra" ? 2 : S.quality == "high" ? 1 : 0; }
+double settingNum(const std::string& k) { return *numRef(k); } int qualityIndex() { return S.quality == "photo" ? 3 : S.quality == "ultra" ? 2 : S.quality == "high" ? 1 : 0; }
 std::string settingText(const SetDef& d) { std::string k = d.key; if (d.kind == 'b') return *boolRef(k) ? "On" : "Off"; if (d.kind == 'o') {
-  std::string v = k == "dayLen" ? std::to_string(S.dayLen) : *strRef(k); v[0] = (char)toupper(v[0]); return v; } double v = settingNum(k); char b[32];
+  std::string v = k == "dayLen" ? std::to_string(S.dayLen) : *strRef(k);
+  if (k == "quality" && v == "photo") return "Photographic"; v[0] = (char)toupper(v[0]); return v; } double v = settingNum(k); char b[32];
   if (k == "sens") snprintf(b, 32, "%.2f×", v); else snprintf(b, 32, "%.0f%%", v * 100); return b; }
 // Takes effect at once and is saved. A slider calls setSettingNum while it moves and applySetting when it is let go.
 void applySetting(const std::string& k) {
@@ -328,10 +338,11 @@ std::string snapshotJson(double fps) {
     auto T = [&](const char* k, const std::string& v) { o += std::string("\"") + k + "\":\"" + v + "\","; }; auto V3 = [&](const char* k, const V& v) {
     snprintf(b, sizeof b, "\"%s\":[%.5f,%.5f,%.5f],", k, v.x, v.y, v.z); o += b; }; auto Bl = [&](const char* k, bool v) {
     o += std::string("\"") + k + "\":" + (v ? "true," : "false,"); };
-  CamPose c = camPose(); N("t", gameTime); T("screen", screenName); T("focus", focusI < (int)menuItems.size() ? menuItems[focusI].id : ""); T("mode", game.mode);
+  CamPose c = camPose(); N("t", gameTime); T("screen", screenName); T("focus", focusI >= 0 && focusI < (int)menuItems.size() ? menuItems[focusI].id : ""); T("mode", game.mode);
     T("state", game.state); N("missionTime", game.time); T("objective", game.obj); N("step", game.tut ? game.tut->i : -1); if (game.objPos) V3("objPos", *game.objPos);
     V3("pos", camPos); V3("body", P.x); V3("vel", P.v); V3("camF", camF); N("yaw", c.yaw); N("pitch", c.pitch); N("roll", c.roll); N("upY", c.upY); N("fov", P.fov);
-    T("move", modeName(P.mode)); Bl("onBranch", P.onBranch); Bl("onLeaves", P.onLeaves); N("hidden", P.hidden); V3("shore", barFrom); V3("mainland", landfall);
+    T("move", modeName(P.mode)); Bl("onBranch", P.onBranch); Bl("onLeaves", P.onLeaves); N("hidden", P.hidden); Bl("crouched", P.crouched); N("low", P.low); V3("shore", barFrom);
+      V3("mainland", landfall);
     Bl("inWater", P.inWater); N("headDepth", P.headDepth); N("stamina", P.stam); N("oxygen", P.oxy); N("vineStretch", P.vineStretch); Bl("canMount", mountTarget() != nullptr);
     N("swingAmp", P.swingAmp / D2R);
   o += "\"grips\":["; for (int i = 0; i < 4; i++) { auto& g = P.grips[i]; o += g ? std::string("\"") + (g->seg ? g->seg->label() : kname(g->kind)) + "\"" : "null";

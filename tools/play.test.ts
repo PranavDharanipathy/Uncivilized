@@ -7,6 +7,8 @@ import { aim, dist, face, heading, menuTo, onSeg, open, play, reach, stepIs, swi
 
 await play('menus', async g => {
   await g.step(5); await menuTo(g, 'settings'); assert.equal(g.s.screen, 'settings');
+  await g.click(3, 3); assert.equal(g.s.focus, '', 'pressing on empty space lets go of the highlight');
+  await g.tap('Tab'); assert.equal(g.s.focus, 'set:sens', 'Tab picks the first row again'); await g.tap('Tab'); assert.notEqual(g.s.focus, 'set:sens', 'and moves on');
   for (let i = 0; i < 30 && g.s.focus !== 'set:sens'; i++) await g.tap('Up');
   await g.tap('Right'); await g.tap('Right'); assert.equal(g.s.controls!.sens.value, '1.10×', 'arrow keys change a setting'); await g.tap('Esc'); assert.equal(g.s.screen, 'title');
   await menuTo(g, 'howto'); assert.equal(g.s.screen, 'howto'); await g.tap('Esc');
@@ -39,7 +41,7 @@ await play('training', async g => {
 });
 
 await play('climb', async g => {
-  await open(g, 'climb'); await walkTo(g, g.s.objPos!, 1.7, true); await aim(g, g.s.objPos!);
+  await open(g, 'climb'); await walkTo(g, g.s.objPos!, 1.25, true); await aim(g, g.s.objPos!);
   g.keys('F'); assert.ok(await g.until(s => s.move === 'climb', 3), 'start climbing');
   g.keys('F', 'Shift', 'W'); assert.ok(await g.until(s => s.state === 'done', 25), 'reach the flag');
   await g.wait(2); assert.equal(g.s.screen, 'result');
@@ -242,6 +244,17 @@ await play('hide', async g => {   // sit still inside a bush and you can no long
   await open(g, 'survival'); await g.wait(0.5); assert.ok(g.s.nearBush, 'there is a bush near by'); assert.ok(g.s.hidden < 0.1, 'in the open at first'); const bush = g.s.nearBush!;
   await walkTo(g, bush, 0.35); g.keys(); await g.wait(2.5); assert.ok(g.s.hidden > 0.8, `hidden ${g.s.hidden}`);
   g.keys('W', 'Shift'); await g.wait(1.5); g.keys(); await g.step(2); assert.ok(g.s.hidden < 0.5, 'running out gives you away');
+});
+
+await play('crouch', async g => {   // one press goes down and stays down with no key held; a second press, or a jump, stands up
+  await open(g, 'free'); await face(g, 90, 0);   // away from the tree in front
+  const pace = async () => { g.keys('W'); await g.wait(1); const a = [...g.s.body]; await g.wait(1); g.keys();
+    const v = Math.hypot(g.s.body[0] - a[0], g.s.body[2] - a[2]); await g.wait(0.6); return v; };
+  const walk = await pace(); await g.tap('Ctrl'); await g.wait(0.8); assert.ok(g.s.crouched && g.s.low > 0.9, 'down, and nobody is holding the key');
+  const creep = await pace(); assert.ok(g.s.crouched, 'still down after a walk');
+    assert.ok(creep > 0.3 && creep < walk * 0.75, `crept at ${creep.toFixed(2)} m/s, walked at ${walk.toFixed(2)}`);
+  await g.tap('Ctrl'); await g.wait(0.8); assert.ok(!g.s.crouched && g.s.low < 0.05, 'the second press stands up');
+  await g.tap('Ctrl'); await g.wait(0.6); assert.ok(g.s.crouched); await g.tap('Space'); await g.wait(1.5); assert.ok(!g.s.crouched, 'a jump stands the body up');
 });
 
 await play('mainland', async g => {   // leave the island on foot, over the sandbar

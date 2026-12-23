@@ -98,6 +98,13 @@ namespace Uncivilized
             root.Children.Add(TitleBarRow());
 
             StateChanged += delegate { Dispatcher.BeginInvoke(new Action(FitState)); };   // once Windows has placed it
+            PreviewMouseDown += (s, e) =>   // pressing anywhere but on the control that has keyboard focus lets go of it, so its highlight does not linger
+            {
+                var has = Keyboard.FocusedElement as DependencyObject; if (has == null || has == this) return;
+                for (var at = e.OriginalSource as DependencyObject; at != null; at = at is Visual ? VisualTreeHelper.GetParent(at) : LogicalTreeHelper.GetParent(at))
+                    if (at == has) return;
+                Keyboard.ClearFocus(); FocusManager.SetFocusedElement(this, null);
+            };
             Closing += delegate { RememberPlace(); };
             Loaded += delegate
             {
@@ -152,7 +159,7 @@ namespace Uncivilized
 
             var list = new StackPanel { Margin = new Thickness(0, 4, 12, 0) }; dock.Children.Add(new SmoothScroll { Content = list });   // scrolls when the window is short
             var c = new Config(SettingsFile); Func<string, string, bool> on = (key, usual) => c.Get(key, usual) == "1";
-            Pick(list, "Graphics", "quality", c.Get("quality", "ultra"), "Ultra", "High", "Low");
+            Pick(list, "Graphics", "quality", c.Get("quality", "ultra"), "Photo", "Ultra", "High", "Low");
             Slide(list, "Volume", "vol", c.Num("vol", 0.7), 0, 1, 0.05, v => (v * 100).ToString("0") + "%");
             Slide(list, "Look sensitivity", "sens", c.Num("sens", 1), 0.3, 2.5, 0.05, v => v.ToString("0.00") + "×");
             Toggle(list, "Invert look up and down", "inv", on("inv", "0"));
@@ -247,8 +254,19 @@ namespace Uncivilized
             DwmSetWindowAttribute(h, 33, ref round, 4); DwmSetWindowAttribute(h, 20, ref dark, 4); HwndSource.FromHwnd(h).AddHook(Hook);
         }
         // Telling Windows where the maximise button is makes Windows 11 show its snap layouts when the pointer rests on it.
+        // For the window test only (it sets MONKEY_DATA): a press at a point of the window, in pixels, raised as the same event a real press raises. Windows presentation code
+        // ignores a posted mouse message unless the real pointer is over the window, and the test must never depend on, or move, the owner's pointer.
+        static readonly int TestPress = RegisterWindowMessage("Uncivilized.Test.Press");
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessage(string name);
         IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
         {
+            if (msg == TestPress && Environment.GetEnvironmentVariable("MONKEY_DATA") != null)
+            {
+                var at = PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice.Transform(new Point((short)((long)l & 0xffff), (short)((long)l >> 16)));
+                var hit = InputHitTest(at) as UIElement ?? this; handled = true;
+                hit.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent });
+                return IntPtr.Zero;
+            }
             const int HitTest = 0x84, Leave = 0x2A2, Down = 0xA1, Up = 0xA2, MaxButton = 9;
             if (max == null || !max.IsVisible) return IntPtr.Zero;
             bool onMax = w.ToInt64() == MaxButton;

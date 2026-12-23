@@ -1,6 +1,7 @@
 #include "world.h"
 #include "climate.h"
 #include "land.h"
+#include "water.h"
 
 double POND_Y; River RIVER; std::vector<float> HG;
 // ================================================================= height field
@@ -104,15 +105,17 @@ Water& waterInfo(double x, double z, Water& o) {
   o.y = -1e9; o.kind = K::None; o.cur.set(0, 0, 0); o.fresh = true;
   if (wideWorld && !onIsland(x, z)) {
     ReachHit s; if (streamQuery(x, z, s, 0.6)) { o.y = s.y; o.kind = K::River; o.slope = s.slope;
-      const double sp = clamp(0.7 + s.slope * 28, 0.4, 4.5) * (1 - 0.65 * sq(s.d / s.w)); o.cur.set(s.dx * sp, 0, s.dz * sp); return o; }
+      const double sp = riverSpeed(0.62 + 0.22 * s.w, s.w, s.slope, s.d); o.cur.set(s.dx * sp, 0, s.dz * sp); return o; }
     if (const int l = lakeAt(x, z); l >= 0) { o.y = LAKES[l].y; o.kind = K::Lake; o.cur.set(WX.windX * 0.02, 0, WX.windZ * 0.02); return o; }   // a lake drifts with the wind
   } else {
-  RiverHit q; if (riverQuery(x, z, q) && q.d < q.w + 0.6) { o.y = q.y; o.kind = K::River; double sp = clamp(0.7 + q.slope * 28, 0.5, 4.5) * (1 - 0.65 * sq(q.d / q.w));
+  RiverHit q; if (riverQuery(x, z, q) && q.d < q.w + 0.6) { o.y = q.y; o.kind = K::River; double sp = riverSpeed(RIVER.depth + 0.15, q.w, q.slope, q.d);
     o.cur.set(q.dx * sp, 0, q.dz * sp); o.slope = q.slope; return o; }
   double ld = hypot(x - LAKE.x, z - LAKE.z); if (ld < LAKE.r + 3) { o.y = LAKE.y; o.kind = K::Lake; double l = ld > 1e-6 ? ld : 1;
     o.cur.set(-(z - LAKE.z) / l * 0.12, 0, (x - LAKE.x) / l * 0.12); return o; }
   double pd = hypot(x - POND.x, z - POND.z); if (pd < POND.r + 0.6) { o.y = POND_Y; o.kind = K::Pond; return o; } }
-  if (H(x, z) < 1.2) { double t = gameTime; o.y = oceanWave(x, z, t); o.kind = K::Ocean; o.fresh = false;
+  if (H(x, z) < 1.2) { double t = gameTime;
+    if (WATERS.live) { o.y = 0; o.kind = K::Ocean; o.fresh = false; o.cur.set(WX.windX * 0.02, 0, WX.windZ * 0.02); return o; }   // the level at rest; waterAt adds the waves
+    o.y = oceanWave(x, z, t); o.kind = K::Ocean; o.fresh = false;
     o.cur.set((0.16 * 0.09 * 1.1 * cos(x * 0.09 + t * 1.1) * 6 + 0.05) * seaState, 0, 0.11 * 0.13 * 0.9 * cos(z * 0.13 - t * 0.9 + 1.3) * 6 * seaState); }
   return o;
 }
@@ -120,7 +123,13 @@ Water& waterInfo(double x, double z, Water& o) {
 Water& waterAt(const V& p, Water& o) {
   if (wideWorld && p.y < H(p.x, p.z) - 0.2) if (const Cave* c = caveNear(p)) { o = Water{}; if (c->waterY > -1e8 && caveSD(*c, {p.x, std::min(p.y, c->waterY), p.z}) < 0.6) {
     o.y = c->waterY; o.kind = K::Pond; } return o; }
-  return waterInfo(p.x, p.z, o);
+  waterInfo(p.x, p.z, o); if (!WATERS.live || p.y > o.y + 2) return o;   // the waves, near enough to the water to matter
+  if (o.kind == K::River) { WaveAt s; standing(p.x, p.z, o.cur.x, o.cur.z, o.y - H(p.x, p.z), s); o.y += s.y; o.sx = s.sx; o.sz = s.sz;
+    o.cur.y = o.cur.x * s.sx + o.cur.z * s.sz; return o; }   /* the stream runs over them, up and down */
+  if (waveShare(o.kind) <= 0) return o;
+  const double g = H(p.x, p.z); if (o.y < g && o.kind != K::Ocean) return o; WaveAt a; const bool sea = o.kind == K::Ocean; const double level = sea ? 0 : o.y;
+  wavesAt(o.kind, p.x, p.z, sea ? std::max(0.4, level - g) : 1e3, level - p.y, a, true);
+  o.y = level + a.y; o.sx = a.sx; o.sz = a.sz; o.cur.x += a.vx; o.cur.y += a.vy; o.cur.z += a.vz; return o;
 }
 
 // ================================================================= climbable segments
@@ -128,9 +137,9 @@ std::vector<Seg*> segs, VINES; std::vector<Blob> blobs; Training TR; Tree BIG; C
 std::vector<PalmTree*> PALMS; std::vector<BananaPlant*> BPLANTS; std::vector<Boulder> BOULDERS;
 static Seg* mkSeg(const V& a, const V& b, double r, K kind) {
   V ab = b.clone().sub(a); double len = ab.length(); Seg* s = new Seg{};
-  s->id = (int)segs.size(); s->a = a; s->b = b; s->r = r; s->cr = r * 0.86; s->kind = kind; s->ab = ab; s->len = len; s->len2 = len * len;
-    s->c = a.clone().add(b).multiplyScalar(0.5); s->rad = len / 2 + r;
-  s->vert = fabs(ab.y / len) > 0.72; s->hard = kind != K::Vine && kind != K::Stem; segs.push_back(s); return s;
+  s->id = (int)segs.size(); s->a = a; s->b = b; s->r = r; s->cr = r * 0.86; s->kind = kind; s->ab = ab; s->len = len; 
+    
+  s->vert = fabs(ab.y / len) > 0.72; s->hard = kind != K::Vine && kind != K::Stem; if (kind == K::Vine) s->line = std::make_unique<Line>(); segs.push_back(s); return s;
 }
 V Tree::at(double y) const { return y < h * 0.5 ? base.clone().lerp(mid, y / (h * 0.5)) : mid.clone().lerp(top, (y - h * 0.5) / (h * 0.5)); }
 static Tree trunk(double x, double z, double h, double r, double lx = 0, double lz = 0) {
@@ -194,35 +203,40 @@ static void hashSeg(Seg* s) {   // hash the whole space it can move through: a v
       s->b.x) + s->r + e) / GS), z0 = (int)floor((std::min(s->a.z, s->b.z) - s->r - e) / GS), z1 = (int)floor((std::max(s->a.z, s->b.z) + s->r + e) / GS);
   for (int i = x0; i <= x1; i++) for (int j = z0; j <= z1; j++) SG[i * 4096 + j].push_back(s);
 }
+struct Kept { Seg* s; int end, tree; Seg* hung; };   // tree: 0 T1, 1 T2, 2 the big tree, 3 to 8 canopy, 9 to 15 vine course; hung: a vine part of the way along it
+static std::vector<Kept> KEPT; static std::vector<int> KEPT_BLOBS; static std::vector<Tree> VT;
+std::vector<Root> ROOTED; std::vector<Seg*> HIDDEN; int goneBark = 0, goneBlobs = 0;
+static Seg* keep(Seg* s, int end, int tree, Seg* hung = nullptr) { KEPT.push_back({s, end, tree, hung}); return s; }
 void buildWorld() {
   // ---- Training grove ----
-  TR.T1 = trunk(0, -6, 13, 0.45); TR.B1 = branch(TR.T1.at(5), 0, 4.3, 0, 0.15); TR.B1->name = "B1"; decoBranches(TR.T1, 7.5, 4); crown(TR.T1, 4, 3);
-    blob(TR.B1->b.clone().add({0.3, 0.9, 0}), 1.0);
+  TR.T1 = trunk(0, -6, 13, 0.45); TR.B1 = branch(TR.T1.at(5), 0, 4.3, 0, 0.15); TR.B1->call("B1"); decoBranches(TR.T1, 7.5, 4); crown(TR.T1, 4, 3);
+    KEPT_BLOBS.push_back((int)blobs.size()); blob(TR.B1->b.clone().add({0.3, 0.9, 0}), 1.0); keep(TR.B1, 0, 0);
   TR.T2 = trunk(9.6, -6, 14, 0.45); TR.B2 = branch(TR.T2.at(9.2), PI, 3.7, 0, 0.16);
-  { V p = TR.B2->a.clone().lerp(TR.B2->b, (9.6 - 6.6) / 3.7); TR.V1 = vine(p, p.y - (H(6.6, -6) + 1.6)); TR.V1->name = "V1"; }
+  { V p = TR.B2->a.clone().lerp(TR.B2->b, (9.6 - 6.6) / 3.7); TR.V1 = vine(p, p.y - (H(6.6, -6) + 1.6)); TR.V1->call("V1"); keep(TR.B2, 0, 1, TR.V1); }
   decoBranches(TR.T2, 10.5, 3); crown(TR.T2, 4, 3);
   // ---- Big Tree ----
   BIG = trunk(-15, -14, 22, 1.0); decoBranches(BIG, 9, 7); crown(BIG, 6, 5);
-  { Seg* s = branch(BIG.at(12), 0.8, 4, 0.05, 0.18); vine(s->a.clone().lerp(s->b, 0.8), 7); }
+  { Seg* s = branch(BIG.at(12), 0.8, 4, 0.05, 0.18); Seg* v = vine(s->a.clone().lerp(s->b, 0.8), 7); keep(s, 0, 2, v); keep(v, -1, 2); }
   // ---- Canopy course ----
   { double YB = H(18, -6) + 6.2, ZB = -6 + 0.95; CR.z = ZB; int i = 0;
     for (double x : {18.0, 23.4, 29.3, 35.9, 45.1, 52.5}) {
       Tree T = trunk(x, -6, 12.5, 0.42); CR.trees.push_back(T); V p = T.atAbs(YB + 0.35); Seg* bar = mkSeg({x - 2.2, YB, ZB}, {x + 2.2, YB, ZB}, 0.15, K::Branch);
-        bar->name = "C" + std::to_string(i++); CR.bars.push_back(bar);
-      mkSeg(p, {x, YB + 0.12, ZB}, 0.13, K::Branch); decoBranches(T, YB - H(x, -6) + 2.5, 3); crown(T, 3, 3);
+        bar->call("C" + std::to_string(i++)); CR.bars.push_back(bar);
+      keep(mkSeg(p, {x, YB + 0.12, ZB}, 0.13, K::Branch), 0, 2 + i); decoBranches(T, YB - H(x, -6) + 2.5, 3); crown(T, 3, 3);
     }
     Seg* beam = mkSeg(CR.trees[3].atAbs(YB + 4.2), CR.trees[4].atAbs(YB + 4.2), 0.17, K::Branch); V vt = beam->a.clone().lerp(beam->b, (40.5 - 35.9) / (45.1 - 35.9));
-      vt.z = ZB; CR.vine = vine(vt, 6.4); CR.vine->name = "CV";
+      vt.z = ZB; keep(beam, 0, 6); keep(beam, 1, 7); CR.vine = vine(vt, 6.4); CR.vine->call("CV");
     i = 0; for (double x : {21.7, 27.35, 33.6, 40.5, 49.9}) { CR.rings.push_back({x, i == 3 ? YB - 0.4 : YB - 0.9, ZB}); i++; } CR.finish = CR.bars[5]; }
   // ---- Vine Swing over the pond ----
   { double ZP = 12, top = POND_Y + 11.5; int i = 0;
     for (double x : {-25.0, -22.2, -19.2, -16.0, -12.6, -9.0, -5.2}) { Tree T = trunk(x + 0.6, ZP + 3.2, 15, 0.36);
-      Seg* b = mkSeg(T.atAbs(top + 0.3), {x, top, ZP}, 0.12, K::Branch); blob(b->b.clone().add({0, 1.1, 0}), 1.3); crown(T, 2, 2.6); Seg* v = vine({x, top, ZP}, 6.2);
-      v->name = "S" + std::to_string(i++); VS.vines.push_back(v); }
+      Seg* b = mkSeg(T.atAbs(top + 0.3), {x, top, ZP}, 0.12, K::Branch); keep(b, 0, 9 + i); VT.push_back(T); KEPT_BLOBS.push_back((int)blobs.size());
+        blob(b->b.clone().add({0, 1.1, 0}), 1.3); crown(T, 2, 2.6); Seg* v = vine({x, top, ZP}, 6.2);
+      v->call("S" + std::to_string(i++)); VS.vines.push_back(v); }
     VS.finish = VS.vines.back(); }
   // ---- Jungle Skills yard ----
   { JS.barY = H(-19, -2.8) + 1.95; for (double z : {-4.2, -1.4}) { Tree p = trunk(-19, z, 2.4, 0.09); p.s1->kind = p.s2->kind = K::Post; }
-    JS.bar = mkSeg({-19, JS.barY, -4.2}, {-19, JS.barY, -1.4}, 0.05, K::Branch); JS.bar->name = "BAR"; JS.rock = {-24, H(-24, 5) + 0.45, 5};
+    JS.bar = mkSeg({-19, JS.barY, -4.2}, {-19, JS.barY, -1.4}, 0.05, K::Branch); JS.bar->call("BAR"); JS.rock = {-24, H(-24, 5) + 0.45, 5};
       JS.spawn = {-22, H(-22, -1) + 0.5, -1}; }
   // ---- palms ----
   palm(-31, 4, 9.5, 0.12, 0.4);
@@ -257,7 +271,38 @@ void buildWorld() {
         if (hypot(x - LAKE.x, z - LAKE.z) < LAKE.r + 5) continue;
       bool ok = true; for (auto& b : BOULDERS) if (fabs(b.c.x - x) < b.r + 1 && fabs(b.c.z - z) < b.r + 1) { ok = false; break; } if (!ok) continue;
       double th = 10 + R() * 12, r = 0.3 + R() * 0.32; jungleTree(x, z, th, r); count++; } }
-  for (Seg* s : segs) { hashSeg(s); if (s->kind == K::Vine) { s->vi = (int)VINES.size(); s->top = s->b; s->dir = {0, -1, 0}; VINES.push_back(s); straighten(s); } }
+  for (Seg* s : segs) { hashSeg(s); if (s->kind == K::Vine) { s->line->top = s->b; s->line->dir = {0, -1, 0}; VINES.push_back(s); straighten(s); } }
+}
+static Tree* courseTree(int m) { return m == 0 ? &TR.T1 : m == 1 ? &TR.T2 : m == 2 ? &BIG : m < 9 ? &CR.trees[m - 3] : &VT[m - 9]; }
+std::vector<OldTree> takeTrees() {
+  std::vector<OldTree> out; std::vector<Seg*> stay;
+  for (Seg* s : segs) { if (s->kind != K::Trunk || s->prev || !s->next) continue; int m = -1; for (int i = 0; i < 16; i++) if (courseTree(i)->s1 == s) m = i;
+    OldTree o{{s->a.x, s->a.y + 0.35, s->a.z}, s->next->b.y - s->a.y, s->r, m, 0, 0};
+    if (m >= 0) { for (auto& k : KEPT) if (k.tree == m && k.end >= 0) o.bar = std::max(o.bar, (k.end ? k.s->b : k.s->a).y - o.foot.y); o.clear = o.bar + 1.4; }
+    out.push_back(o); }
+  for (Seg* s : segs) { bool k = s->kind == K::Palm || s->kind == K::Stem || s->kind == K::Post || s->name; for (auto& q : KEPT) k |= q.s == s;
+    if (k) { stay.push_back(s); continue; } goneBark += s->kind != K::Vine; delete s; }
+  segs = stay; for (size_t i = 0; i < segs.size(); i++) segs[i]->id = (int)i;
+  std::vector<Blob> leaves; for (int i : KEPT_BLOBS) leaves.push_back(blobs[i]); goneBlobs = (int)(blobs.size() - leaves.size()); blobs = leaves;
+  for (int i = 0; i < 16; i++) courseTree(i)->s1 = courseTree(i)->s2 = nullptr; return out;
+}
+static V lineAt(const std::vector<V>& line, double y) { for (size_t i = 1; i < line.size(); i++) if (y <= line[i].y || i + 1 == line.size())
+  return line[i - 1].clone().lerp(line[i], clamp((y - line[i - 1].y) / std::max(1e-6, line[i].y - line[i - 1].y), 0, 1)); return line[0]; }
+void reseat(int m, const std::vector<V>& line, double r) {
+  Tree& T = *courseTree(m); T.base = line[0]; T.top = line.back(); T.h = T.top.y - T.base.y; T.mid = lineAt(line, T.base.y + T.h / 2); T.r = r;
+  Seg* foot = nullptr; for (int i = 0; i < 2; i++) { Seg* s = mkSeg(i ? T.mid : T.base, i ? T.top : T.mid, r * (i ? 0.72 : 1), K::Trunk); segs.pop_back(); s->id = -1;
+    HIDDEN.push_back(s); if (i) { foot->next = s; s->prev = foot; } else foot = s; }
+  for (auto& k : KEPT) { if (k.tree != m || k.end < 0) continue; Seg* s = k.s; const V p = lineAt(line, (k.end ? s->b : s->a).y); const double len = s->len;
+    if (k.end) s->b = p; else s->a = p;
+    if (k.hung) s->b = s->a.clone().addScaledVector(k.hung->b.clone().sub(s->a).normalize(), len);   /* it still passes through the top of its vine */
+    s->ab = s->b.clone().sub(s->a); s->len = s->ab.length(); 
+    s->vert = fabs(s->ab.y / s->len) > 0.72; s->grown = -r * 0.8; ROOTED.push_back({s, k.end, p.y < T.mid.y ? foot : foot->next}); }
+}
+void fileIsle() {
+  const V hook = CR.vine->b; Seg* beam = nullptr; for (auto& k : KEPT) if (k.end == 1) beam = k.s; V q; segPt(beam, segT(hook, beam), q);
+  if (q.distanceTo(hook) > 0.05) { mkSeg(q, hook, 0.09, K::Branch)->grown = -beam->r; goneBark--; }   /* the spur the last vine hangs from */
+  SG.clear(); VINES.clear();
+  for (Seg* s : segs) { hashSeg(s); if (s->kind == K::Vine) { s->line->top = s->b; s->line->dir = {0, -1, 0}; VINES.push_back(s); straighten(s); } }
 }
 
 // ================================================================= spatial queries
@@ -282,7 +327,15 @@ void boulderNear(const V& p, double r, std::vector<Boulder*>& out) {
   for (int k : ids) { Boulder& b = BOULDERS[k]; double dx = b.c.x - p.x, dz = b.c.z - p.z, m = b.r * 1.14 + r; if (dx * dx + dz * dz < m * m) out.push_back(&b); }
 }
 // the rendered rock is a noise-displaced sphere; collision uses the same function the mesh is built from
-double boulderRad(const Boulder& b, const V& dir) { if (!b.oriented) return b.r; V u = dir; u.applyQuaternion(b.qi);
+// Rock splits along its joints into blocks, and weather then rounds the edges off before it reaches the faces: flat faces with worn corners, not an egg.
+double stoneForm(const V& u) {
+  static const double N[11][4] = {{0.96, 0.1, 0.26, 0.86}, {-0.93, 0.22, -0.3, 0.78}, {0.12, 0.97, -0.2, 0.62}, {-0.1, -0.98, 0.16, 0.74}, {-0.2, 0.16, 0.97, 0.7}, {0.3, -0.12,
+    -0.95, 0.82},
+    {0.6, 0.62, 0.5, 0.84}, {-0.64, 0.5, 0.58, 0.88}, {0.52, 0.5, -0.69, 0.8}, {-0.55, -0.6, 0.58, 0.9}, {0.66, -0.7, 0.28, 0.86}};
+  double sum = 0; for (auto& n : N) { const double c = u.x * n[0] + u.y * n[1] + u.z * n[2]; if (c > 0.05) sum += exp(-13 * n[3] / c); }
+  return clamp(-log(sum) / 13 + 0.05 + 0.07 * fbm(u.x * 2.1 + 9, u.y * 2.1 + u.z * 1.7, 3), 0.5, 1.12);
+}
+double boulderRad(const Boulder& b, const V& dir) { if (!b.oriented) return b.r; V u = dir; u.applyQuaternion(b.qi); if (b.hewn) return b.r * stoneForm(u) * 0.994;
   return b.r * (1 + fbm(u.x * 1.6 + 3, u.y * 1.6 + u.z * 1.3, 3) * 0.13) * 0.994; }
 double boulderSD(const Boulder& b, const V& p, V& outN) {
   V t = p; t.sub(b.c); double d = t.length(); if (!d) d = 1e-6; t.divideScalar(d); double R0 = boulderRad(b, t); V q1{0, 1, 0}; if (fabs(t.y) > 0.9) q1.set(1, 0, 0);
@@ -295,45 +348,113 @@ double boulderTop(const Boulder& b, double x, double z) {
   for (int k = 0; k < 4; k++) { if (dh2 >= Rr * Rr) return -1e9; Rr = boulderRad(b, V{dx, sqrt(Rr * Rr - dh2), dz}.normalize()); }
   return dh2 >= Rr * Rr ? -1e9 : b.c.y + sqrt(Rr * Rr - dh2);
 }
-double segT(const V& p, const Seg* s) { return clamp(((p.x - s->a.x) * s->ab.x + (p.y - s->a.y) * s->ab.y + (p.z - s->a.z) * s->ab.z) / s->len2, 0, 1); }
+double segT(const V& p, const Seg* s) { return clamp(((p.x - s->a.x) * s->ab.x + (p.y - s->a.y) * s->ab.y + (p.z - s->a.z) * s->ab.z) / s->len2(), 0, 1); }
 V& segPt(const Seg* s, double t, V& o) { return o.copy(s->ab).multiplyScalar(t).add(s->a); }
+double limbWidth(double t, double L, double r0, double r1, double code, double lobe) {   // limbR in shaders.hlsl
+  const double s = t * L; double r = lerp(r0, r1, 0.3 * t + 0.7 * smooth(0.55, 1.0, t)); const double on = 1 - smooth(0.45, 1.0, t);
+  if (code < -500 && code > -1500) r *= 1 + 0.7 * exp(-std::max(s - (-1000 - code) / 100, 0.0) / (1.5 * r0)) * lobe * on;   /* from the soil up, not from the buried end */
+    else if (code < 0 && code > -500) r *= 1 + 0.5 * exp(-std::max(s + code, 0.0) / (1.2 * r0)) * on;
+  return r;
+}
+static bool isLimb(const Seg* s) { return s->kind == K::Trunk || s->kind == K::Branch || s->kind == K::Post; }
+static double limbEnd(const Seg* s) { return s->grown < -1500 ? s->r : s->next && s->next->kind != K::Vine ? s->next->r : s->r * (s->kind == K::Branch ? 0.35 : 0.72); }
+double limbFoot(double code, double r0, double L) {   // the same in shaders.hlsl: how much of the length the crowded rings cover
+  return code < 0 && code > -1500 ? std::min(code < -500 ? 0.5 : 0.34, (code < -500 ? 4.5 * r0 + (-1000 - code) / 100 : 3.6 * r0 - code) / L) : 1.0 / 3; }
+double woodR(const Seg* s, double t, const V& p, double turn) {
+  if (!isLimb(s)) return s->r; double lobe = 1;
+  if (s->grown < -500 && s->grown > -1500) {   /* the foot spreads into roots: the same three and five lobes the shader draws */
+    const V d = p.clone().sub(s->a).addScaledVector(s->ab, -t); const double ang = atan2(d.x, d.z) + turn, ph = (s->a.x + s->b.x) * 1.55 + (s->a.z + s->b.z) * 0.85;
+    const double l = 0.5 + 0.3 * cos(ang * 3 + ph) + 0.2 * cos(ang * 5 + ph * 2.3); lobe = 0.5 + 0.8 * l * l; }
+  return limbWidth(t, s->len, s->r, limbEnd(s), s->prev && s->prev->kind != K::Vine ? 0 : s->grown, lobe);
+}
+V& woodMid(const Seg* s, double t, V& o) {   // the middle line of limbPos in shaders.hlsl: lengths that follow each other bend into one another
+  segPt(s, t, o); if (!isLimb(s) || (!s->prev && !s->next)) return o;
+  const V d = s->ab.clone().divideScalar(s->len); const double L = s->len, rm = 0.5 * std::min(s->r, limbEnd(s)), t2 = t * t, t3 = t2 * t;
+  auto lean = [&](const Seg* n) { if (!n || n->kind == K::Vine) return V(); V T = n->ab.clone().divideScalar(n->len).add(d).normalize();
+    const double turn = T.distanceTo(d); return T.multiplyScalar(std::min(1.0, rm / (0.15 * L * turn + 1e-5))).sub(d); };
+  return o.addScaledVector(lean(s->prev), L * (t3 - 2 * t2 + t)).addScaledVector(lean(s->next), L * (t3 - t2));
+}
 
 // ================================================================= vines: ropes hanging from their top
-void setVineDir(Seg* s, const V& d0) { V dir = d0; s->dir = dir; s->a.copy(s->top).addScaledVector(dir, s->len); s->ab.subVectors(s->b, s->a);
-  s->c.copy(s->a).add(s->b).multiplyScalar(0.5); s->moved = true; }
+void setVineDir(Seg* s, const V& d0) { V dir = d0; s->line->dir = dir; s->a.copy(s->line->top).addScaledVector(dir, s->len); s->ab.subVectors(s->b, s->a);
+  s->line->moved = true; }
 // A vine in use is a chain of links: pinned at the top and at your hands, hanging loose below them, and whipping back when you let go.
-static void straighten(Seg* s) { s->rope.resize(ROPE_N + 1); for (int i = 0; i <= ROPE_N; i++) s->rope[i] = s->top.clone().addScaledVector(s->dir, s->len * i / ROPE_N);
-  s->ropeWas = s->rope; s->moved = true; }
-static void simulateRope(Seg* s, double h) {
-  auto &x = s->rope, &was = s->ropeWas; const double link = s->len / ROPE_N; const int pin = s->held ? (int)clamp(floor((1 - s->gripT) * ROPE_N + 0.5), 1, ROPE_N) : 0;
-  const double keep = exp(-0.5 * h); for (int i = 1; i <= ROPE_N; i++) { V v = x[i].clone().sub(was[i]).multiplyScalar(keep); was[i] = x[i]; x[i].add(v); x[i].y -= 9.81 * h * h; }
-  const double upper = pin ? std::max(link, s->gripP.distanceTo(s->top) / pin) : link; V d;
+static void straighten(Seg* s) { s->line->rope.resize(ROPE_N + 1); for (int i = 0; i <= ROPE_N;
+  i++) s->line->rope[i] = s->line->top.clone().addScaledVector(s->line->dir, s->len * i / ROPE_N);
+  s->line->ropeWas = s->line->rope; s->line->moved = true; }
+// Air pushing on wood of radius r: rho_air Cd / (rho_wood pi r), per metre a second squared of wind (ledger: vine-air).
+static double airOn(double r) { return 0.000655 / r; }
+// A vine nobody holds sways as a hanging rope does: its shapes are J0(j sqrt(y / L)), y from the free end, each a pendulum of its own rate (j / 2) sqrt(g / L).
+// Three of them carry nearly all of what wind puts in, and cost far less than the links. True while there is anything left to see.
+constexpr int MODES = 3;
+static const double ROOT[MODES] = {2.4048, 5.5201, 8.6537}, SHARE[MODES] = {1.6020, -1.0648, 0.8514}, NORM[MODES] = {0.26952, 0.11578, 0.07369}, VINE_LOSS = 0.04;
+static const double* shapeOf(int m) {
+  static double T[MODES][ROPE_N + 1]; static const bool made = [] { for (int k = 0; k < MODES; k++) for (int i = 0; i <= ROPE_N;
+    i++) T[k][i] = _j0(ROOT[k] * sqrt(1 - (double)i / ROPE_N));
+    return true; }(); (void)made; return T[m];
+}
+static bool sway(Seg* s, const V& u, double dt, int n) {
+  if (s->line->mode.empty()) s->line->mode.assign(MODES * 2, V{}); if (s->line->rope.size() != ROPE_N + 1) straighten(s);
+  const double k = airOn(s->r), speed = u.length(), link = s->len / ROPE_N, h = dt / n; double most = 0;
+  for (int m = 0; m < MODES; m++) { V &q = s->line->mode[m], &v = s->line->mode[MODES + m];
+    const double w = ROOT[m] / 2 * sqrt(9.81 / s->len), keep = exp(-(2 * VINE_LOSS * w + k * speed) * h);
+    for (int i = 0; i < n; i++) { v.x = (v.x + (SHARE[m] * k * speed * u.x - w * w * q.x) * h) * keep; v.z = (v.z + (SHARE[m] * k * speed * u.z - w * w * q.z) * h) * keep;
+      q.x += v.x * h; q.z += v.z * h; }
+    most = std::max(most, hypot(q.x, q.z) + hypot(v.x, v.z)); }
+  s->line->rope[0] = s->line->ropeWas[0] = s->line->top;
+  for (int i = 1; i <= ROPE_N; i++) { double dx = 0, dz = 0; for (int m = 0; m < MODES; m++) { const double* T = shapeOf(m); dx += s->line->mode[m].x * (T[i] - T[i - 1]);
+    dz += s->line->mode[m].z * (T[i] - T[i - 1]); }
+    const double drop = sqrt(std::max(link * link - dx * dx - dz * dz, 0.04 * link * link));
+      const V now = s->line->rope[i - 1].clone().add({dx, -drop, dz}), was = s->line->rope[i];
+    s->line->rope[i] = now; s->line->ropeWas[i] = now.clone().addScaledVector(now.clone().sub(was), -1.0 / n); }
+  setVineDir(s, s->line->rope[ROPE_N].clone().sub(s->line->top).normalize()); return most > 0.002 || speed > 0.3;
+}
+static void settleToSway(Seg* s, double dt, int n) {   // a vine let go and nearly still carries on as a swaying one, from the shape and the speed it has
+  s->line->mode.assign(MODES * 2, V{});
+  for (int m = 0; m < MODES; m++) { const double* T = shapeOf(m); for (int i = 1; i <= ROPE_N; i++) { const double f = T[i] / ROPE_N / NORM[m] * (i == ROPE_N ? 0.5 : 1);
+    s->line->mode[m].x += (s->line->rope[i].x - s->line->top.x) * f; s->line->mode[m].z += (s->line->rope[i].z - s->line->top.z) * f;
+    s->line->mode[MODES + m].x += (s->line->rope[i].x - s->line->ropeWas[i].x) * n / dt * f;
+      s->line->mode[MODES + m].z += (s->line->rope[i].z - s->line->ropeWas[i].z) * n / dt * f; } }
+}
+static void simulateRope(Seg* s, double h, const V* air) {
+  auto &x = s->line->rope, &was = s->line->ropeWas; const double link = s->len / ROPE_N;
+    const int pin = s->line->held ? (int)clamp(floor((1 - s->line->gripT) * ROPE_N + 0.5), 1, ROPE_N) : 0;
+  const double keep = exp(-0.5 * h); for (int i = 1; i <= ROPE_N; i++) { V v = x[i].clone().sub(was[i]).multiplyScalar(keep);
+    if (air) { V rel = *air; rel.addScaledVector(v, -1 / h); v.addScaledVector(rel, std::min(airOn(s->r) * rel.length() * h, 0.5) * h); } was[i] = x[i]; x[i].add(v);
+    x[i].y -= 9.81 * h * h; }
+  const double upper = pin ? std::max(link, s->line->gripP.distanceTo(s->line->top) / pin) : link; V d;
   for (int k = 0; k < 16; k++) {
-    x[0] = s->top; if (pin) x[pin] = s->gripP;
+    x[0] = s->line->top; if (pin) x[pin] = s->line->gripP;
     for (int i = 0; i < ROPE_N; i++) { d.subVectors(x[i + 1], x[i]); double L = std::max(d.length(), 1e-6), c = (L - (i < pin ? upper : link)) / L;
       const bool a = i == 0 || i == pin, b = pin && i + 1 == pin; if (a && b) continue; x[i].addScaledVector(d, a ? 0 : b ? c : c / 2);
       x[i + 1].addScaledVector(d, b ? 0 : a ? -c : -c / 2); }
     for (int i = 1; i < ROPE_N; i++) { V m = x[i - 1].clone().add(x[i + 1]).multiplyScalar(0.5).sub(x[i]); if (i != pin) x[i].addScaledVector(m, 0.06);
       }   // woody: resists sharp bends
   }
-  x[0] = s->top; if (pin) x[pin] = s->gripP;
+  x[0] = s->line->top; if (pin) x[pin] = s->line->gripP;
 }
-void updateVines(double dt) {
+void updateVines(double dt, const V* eye) {
   const V down{0, -1, 0}; const int n = std::max(1, (int)ceil(dt * 240 - 1e-6));
   for (Seg* s : VINES) {
     if (s->host && s->host->slot >= 0) {   // the branch it hangs from has moved
-      V t; segPt(s->host, s->hostT, t); const double off = t.distanceTo(s->top);
-      if (off > 1e-4) { t.sub(s->top); s->top.add(t); s->b = s->top; if (!s->held && !s->awake) { for (auto& q : s->rope) q.add(t); for (auto& q : s->ropeWas) q.add(t);
-        setVineDir(s, s->dir); } }
+      V t; segPt(s->host, s->hostT, t); const double off = t.distanceTo(s->line->top);
+      if (off > 1e-4) { t.sub(s->line->top); s->line->top.add(t); s->b = s->line->top; if (!s->line->held && !s->line->awake) { for (auto& q : s->line->rope) q.add(t);
+        for (auto& q : s->line->ropeWas) q.add(t);
+        setVineDir(s, s->line->dir); } }
     }
-    if (!s->held && !s->awake) continue;
-    if (!s->awake) { s->awake = true; straighten(s); } for (int i = 0; i < n; i++) simulateRope(s, dt / n); s->moved = true;
-    if (!s->held) {
-      V d = s->rope[ROPE_N].clone().sub(s->top); if (d.length() > 0.1) setVineDir(s, d.normalize());
-      double fastest = 0; for (int i = 1; i <= ROPE_N; i++) fastest = std::max(fastest, s->rope[i].distanceTo(s->ropeWas[i]) * n / dt);
-        if (fastest < 0.03 && s->dir.dot(down) > 0.99995) { s->awake = false; setVineDir(s, down); straighten(s); }
+    const bool sees = eye && FAULT != Fault::StillVines && !s->gone && hypot(s->line->top.x - eye->x, s->line->top.z - eye->z) < 60; V u; if (sees) u = windAt(s->c());
+    if (!s->line->held && !s->line->awake) { if (sees && (u.lengthSq() > 0.04 || !s->line->mode.empty()) && !sway(s, u, dt, n)) { s->line->mode.clear(); setVineDir(s, down);
+      straighten(s);
+      } continue; }
+    if (!s->line->awake) { s->line->awake = true; if (s->line->mode.empty()) straighten(s); s->line->mode.clear(); }
+    for (int i = 0; i < n; i++) simulateRope(s, dt / n, sees ? &u : nullptr); s->line->moved = true;
+    if (!s->line->held) {
+      V d = s->line->rope[ROPE_N].clone().sub(s->line->top); if (d.length() > 0.1) setVineDir(s, d.normalize());
+      double fastest = 0; for (int i = 1; i <= ROPE_N; i++) fastest = std::max(fastest, s->line->rope[i].distanceTo(s->line->ropeWas[i]) * n / dt);
+        if (fastest < 0.03 && s->line->dir.dot(down) > 0.99995) { s->line->awake = false; setVineDir(s, down); straighten(s); }
+        else if (sees && fastest < 0.6 && s->line->dir.dot(down) > 0.995) { settleToSway(s, dt, n); s->line->awake = false; }
     }
-    s->held = false;
+    s->line->held = false;
   }
 }
 // ================================================================= canopy cover
@@ -341,7 +462,8 @@ static std::unordered_map<int, std::vector<Blob>> BG;
 static void fileBlob(const Blob& b) { BG[(int)floor(b.p.x / 8) * 4096 + (int)floor(b.p.z / 8)].push_back(b); }
 void buildCanopyHash() { for (auto& b : blobs) fileBlob(b); }
 Seg* addSeg(const V& a, const V& b, double r, K kind) {
-  Seg* s = mkSeg(a, b, r, kind); hashSeg(s); if (kind == K::Vine) { s->vi = (int)VINES.size(); s->top = s->b; s->dir = {0, -1, 0}; VINES.push_back(s); straighten(s); } return s;
+  Seg* s = mkSeg(a, b, r, kind); hashSeg(s); if (kind == K::Vine) { s->line->top = s->b; s->line->dir = {0, -1, 0}; VINES.push_back(s); straighten(s);
+    } return s;
 }
 void addBlob(const Blob& b) { fileBlob(b); }
 void addBoulder(const Boulder& b) { BOULDERS.push_back(b); }
@@ -353,14 +475,13 @@ void blobsNear(const V& p, double r, std::vector<Blob*>& out) {
 static V sag(const Blob& b) { V o; if (!b.on || b.on->slot < 0) return o; segPt(b.on, b.t, o); return o.sub(b.home); }   // how far its branch has moved from rest
 double leafTop(const V& p, Blob** on) {
   static std::vector<Blob*> near_; blobsNear(p, 0.6, near_); double best = -1e9;
-  for (Blob* b : near_) { if (b->r < 1.15) continue; const V c = b->p.clone().add(sag(*b)); const double d = hypot(p.x - c.x, p.z - c.z) / (b->r * 0.92); if (d >= 1) continue;
+  for (Blob* b : near_) { if (b->r < BEARS) continue; const V c = b->p.clone().add(sag(*b)); const double d = hypot(p.x - c.x, p.z - c.z) / (b->r * 0.92); if (d >= 1) continue;
     const double y = c.y + b->r * 0.5 * sqrt(1 - d * d); if (y > best && y < p.y + 0.12) { best = y; if (on) *on = b; } }
   return best;
 }
 double canopyAbove(const V& p, double maxUp) {
-  double cover = 0; int i0 = (int)floor(p.x / 8), j0 = (int)floor(p.z / 8);
+  Overhead o; int i0 = (int)floor(p.x / 8), j0 = (int)floor(p.z / 8);
   for (int i = i0 - 1; i <= i0 + 1; i++) for (int j = j0 - 1; j <= j0 + 1; j++) { auto it = BG.find(i * 4096 + j); if (it == BG.end()) continue;
-    for (auto& b : it->second) { if (b.on && b.on->gone) continue; double dy = b.p.y - p.y; if (dy < 0.2 || dy > maxUp) continue; double dx = b.p.x - p.x, dz = b.p.z - p.z;
-    if (dx * dx + dz * dz < b.r * b.r * 1.3) cover += 0.45; } }
-  return std::min(1.0, cover);
+    for (auto& b : it->second) { if (b.on && b.on->gone) continue; double dy = b.p.y - p.y; if (dy < 0.2 || dy > maxUp) continue; o.add(b.p.x - p.x, b.p.z - p.z, b.r); } }
+  return o.cover();
 }

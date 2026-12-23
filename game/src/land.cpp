@@ -11,7 +11,7 @@ std::vector<std::vector<Reach>> STREAMS; std::vector<LakeBody> LAKES; std::vecto
 
 // ================================================================= the coarse map: shape of the land at 16 m, and where water runs on it
 constexpr double CC = 16; constexpr int CN = (int)(LAND.size / CC) + 1;   // 505 x 505
-static std::vector<float> coarse, filled, flow; static std::vector<int> lakeId;
+static std::vector<float> coarse, filled, flow; static std::vector<int16_t> lakeId;
 static double cx(int i) { return LAND.x0 + i * CC; } static double cz(int j) { return LAND.z0 + j * CC; }
 double inlandKm(double x, double z) { return ((IC.x - x) * 0.72 + (IC.z - z) * 0.69) / 1000; }
 
@@ -107,12 +107,25 @@ static void findLakes(std::vector<int>& down) {
     LAKES.push_back(L);
   }
   for (int k = 0; k < CN * CN; k++) if (lakeId[k] < -1) { if (lakeId[k] == -3) coarse[k] = filled[k]; lakeId[k] = -1; }
+  for (int k = 0; k < CN * CN; k++) if (lakeId[k] >= 0) for (int b = -2; b <= 2; b++) for (int a = -2; a <= 2; a++) {   // -2 - l: within two cells of lake l
+    const int i = k % CN + a, j = k / CN + b; if (i >= 0 && j >= 0 && i < CN && j < CN && lakeId[j * CN + i] == -1) lakeId[j * CN + i] = -2 - lakeId[k]; }
 }
-int lakeAt(double x, double z) {
-  const int i = (int)floor((x - LAND.x0) / CC), j = (int)floor((z - LAND.z0) / CC); if (i < 0 || j < 0 || i >= CN - 1 || j >= CN - 1 || lakeId.empty()) return -1;
-  for (int k : {j * CN + i, j * CN + i + 1, (j + 1) * CN + i, (j + 1) * CN + i + 1}) if (lakeId[k] >= 0) return lakeId[k];
-  return -1;
+// The lake whose water or shore this is, and how far inside it the place lies: 1 well inside, 0 beyond its edge. It is the same smooth surface as the ground's own
+// (a cubic B-spline through the cells), so a shore is a curve. Asking cell by cell made every lake a set of 16 m squares, with a step along each side.
+// Where two lakes lie close, each one's share is what it holds over the other's, so the answer falls to nothing on the ridge between them and never jumps
+// from one lake's level to the other's.
+int lakeNear(double x, double z, double& m) {
+  m = 0; if (lakeId.empty()) return -1; const double fx = (x - LAND.x0) / CC, fz = (z - LAND.z0) / CC; const int i = (int)floor(fx), j = (int)floor(fz);
+  if (i < 1 || j < 1 || i >= CN - 2 || j >= CN - 2 || lakeId[j * CN + i] == -1) return -1;   /* unmarked: no lake within two cells */
+  auto w = [](double t, double* o) { const double u = 1 - t; o[0] = u * u * u / 6; o[1] = (3 * t * t * t - 6 * t * t + 4) / 6; o[2] = (3 * u * u * u - 6 * u * u + 4) / 6;
+    o[3] = t * t * t / 6; };
+  double a[4], b[4], share[16], all = 0; int ids[16], n = 0, best = -1; w(fx - i, a); w(fz - j, b);
+  for (int q = 0; q < 4; q++) for (int p = 0; p < 4; p++) { const int id = lakeId[(j + q - 1) * CN + i + p - 1]; if (id < 0) continue;
+    int k = 0; while (k < n && ids[k] != id) k++; if (k == n) { ids[n] = id; share[n++] = 0; } share[k] += b[q] * a[p]; all += b[q] * a[p]; }
+  for (int k = 0; k < n; k++) if (share[k] > m) { m = share[k]; best = ids[k]; }
+  m = std::max(0.0, 2 * m - all); return best;
 }
+int lakeAt(double x, double z) { double m; const int l = lakeNear(x, z, m); return m >= LAKE_EDGE ? l : -1; }
 
 // ================================================================= the fine surface
 double barHeight(double x, double z) {
@@ -121,38 +134,103 @@ double barHeight(double x, double z) {
   const double px = barFrom.x + ex * t - ez / L * bend, pz = barFrom.z + ez * t + ex / L * bend, d = hypot(x - px, z - pz), w = 9 + vnoise(t * 9, 4) * 4;
   return lerp(1.35 + vnoise(x * 0.05, z * 0.05) * 0.4, -16, smooth(w, w + 40, d));
 }
+// Where the hollows lie (research note 2026-12-21-grass-soil-rain, and the note on tree forms and soil): in nearly level land, 0.6 to 2.4 m deep, with a flat floor
+// and gentle sides, the long ones running down the slope. One place in a 300 m square may hold a long one and one in a 90 m square a small one.
+static bool dipIn(int i, int j, bool lng, Dip& o) {
+  const double cell = lng ? 300 : 90; Dice d((uint32_t)i * 73856093u ^ (uint32_t)j * 19349663u ^ (lng ? 977u : 1311u)); if (d() > (lng ? 0.62 : 0.4)) return false;
+  o.x = (i + d.in(0.25, 0.75)) * cell; o.z = (j + d.in(0.25, 0.75)) * cell; const double big = d(), thin = d(), head = d() * TAU, deep = d();
+  o.a = lng ? 42 + 88 * big * big : 9 + 15 * big; o.b = o.a * (lng ? 0.34 + 0.24 * thin : 0.65 + 0.3 * thin); o.c = cos(head); o.s = sin(head);
+  o.deep = lng ? 0.9 + 1.5 * deep : 0.45 + 0.8 * deep; return true;
+}
+static double dipShare(double x, double z, bool lng, double& deep) {
+  const double cell = lng ? 300 : 90; const int ci = (int)floor(x / cell), cj = (int)floor(z / cell); double best = 0; Dip o;
+  for (int j = cj - 1; j <= cj + 1; j++) for (int i = ci - 1; i <= ci + 1; i++) { if (!dipIn(i, j, lng, o)) continue; double dx = x - o.x, dz = z - o.z;
+    if (dx * dx + dz * dz > o.a * o.a * 1.9) continue; const double gx = sampleGrid(coarse, o.x + 24, o.z) - sampleGrid(coarse, o.x - 24, o.z), gz = sampleGrid(coarse, o.x,
+      o.z + 24) - sampleGrid(coarse, o.x, o.z - 24), g = hypot(gx, gz), ground = sampleGrid(coarse, o.x, o.z);
+    const double level = smooth(0.11, 0.05, g / 48) * smooth(4, 7, ground) * smooth(170, 110, ground); if (level < 0.05) continue;
+    double inside; if (lakeNear(o.x, o.z, inside) >= 0) continue; if (g > 0.4) { o.c = gx / g; o.s = gz / g; }
+    const double u = (dx * o.c + dz * o.s) / o.a, v = (-dx * o.s + dz * o.c) / o.b, r = sqrt(u * u + v * v) + 0.3 * fbm(x * 0.03 + 5, z * 0.03 + 19, 2);
+    const double k = smooth(1, 0.55, r) * level; if (k > best) { best = k; deep = o.deep; } }
+  return best;
+}
+double hollowAt(double x, double z, double* deep) {
+  if (coarse.empty()) return 0; double d0 = 0, d1 = 0; const double a = dipShare(x, z, true, d0), b = dipShare(x, z, false, d1);
+  if (deep) *deep = a > b ? d0 : d1; return std::max(a, b);
+}
+bool dipNear(double x, double z, double within, Dip& out) {
+  const int n = (int)ceil(within / 300), ci = (int)floor(x / 300), cj = (int)floor(z / 300); double best = within; bool any = false; Dip o; const double q = 0;
+  for (int j = cj - n; j <= cj + n; j++) for (int i = ci - n; i <= ci + n; i++) if (dipIn(i, j, true, o)) { const double far_ = hypot(o.x - x, o.z - z);
+    if (far_ < best && hollowAt(o.x, o.z) > 0.9 + q) { best = far_; out = o; any = true; } }
+  return any;
+}
 double landRaw(double x, double z) {
-  double h = sampleGrid(coarse, x, z);
+  double h = sampleGrid(coarse, x, z), m, deep = 0; const double base = h, dip = h > 4 ? hollowAt(x, z, &deep) : 0; const int lake = lakeNear(x, z, m);
   if (h > -6) {
-    const double steep = smooth(40, 170, h), dry = smooth(1, 9, h); h += dry * (fbm(x * 0.011 + 7, z * 0.011, 4) * (4 + 15 * steep) + fbm(x * 0.07, z * 0.07 + 9,
-      2) * (0.5 + steep));
-    const double rocky = steep * smooth(0.05, 0.4, fbm(x * 0.006 + 9, z * 0.006, 2) + 0.12);   // bands of cliff and ledge in the mountains
-    if (rocky > 0) { const double st = 9, t = h / st, f = t - floor(t); h = lerp(h, (floor(t) + smooth(0.45, 0.85, f)) * st, rocky * 0.6); }
+    // A lake's basin is its own sediment, nearly level: the hills and cliffs of the open land fade out toward it. The lakes were found on the coarse land,
+    // which knows nothing of those hills, so without this a hill would stand where the water is meant to lie.
+    const double steep = smooth(40, 170, h), dry = smooth(1, 9, h), calm = std::max(smooth(0, LAKE_EDGE, m), 0.8 * dip), hills = 4 + 15 * steep;
+    h += dry * (fbm(x * 0.011 + 7, z * 0.011, 4) * lerp(hills, std::min(hills, 1.0), calm) + fbm(x * 0.07, z * 0.07 + 9, 2) * lerp(0.5 + steep, 0.5, calm));
+    const double rocky = (1 - calm) * steep * smooth(0.05, 0.4, fbm(x * 0.006 + 9, z * 0.006, 2) + 0.12);   // bands of cliff and ledge in the mountains
+    if (rocky > 0) { /* beds of rock lie tilted and are not all as thick or as hard as each other, so no ledge runs level round a mountain */
+      const double st = 13, w = h + x * 0.05 - z * 0.035 + fbm(x * 0.013 + 3, z * 0.013 + 5, 3) * 16, t = w / st, f = t - floor(t), hard = smooth(-0.15, 0.3, fbm(x * 0.02,
+        z * 0.02 + 11, 2));
+      h += (floor(t) + smooth(0.35, 0.9, f) - t) * st * rocky * 0.6 * hard; }
   }
-  if (const int l = lakeAt(x, z); l >= 0) {   // the bed is hollowed, and the rim is never lower than the water
-    const double y = LAKES[l].y, deep = sampleGrid(filled, x, z) - sampleGrid(coarse, x, z); h = deep > 0.9 ? std::min(h, y - 0.4 - (deep - 0.9) * 0.9) : std::max(h,
-      y + 0.35 + (0.9 - deep) * 0.5);
+  h -= deep * dip * (1 - smooth(0, LAKE_EDGE, m));
+  ReachHit q; const bool brook = streamQuery(x, z, q, 30);
+  if (const int l = lake; l >= 0 && m > 0) {   // still water lies level in the land, and the water makes its own margin: a terrace through the waterline
+    // The coarse land gives the shore, since the lakes were found on it, but it is smooth over sixteen metres, and real ground is not: so a low relief is
+    // laid on it, a hand or two high and tens of metres across, and the shore runs where that ground stands at the water's level. In flat land a hand of height
+    // moves the shore by metres, into bays and points; on a hillside it hardly moves it at all. How far a place lies inside the shore is its depth there
+    // over the bed's slope (the distance to a contour, to first order).
+    const double y = LAKES[l].y; auto under = [&](double ax, double az) { return y - sampleGrid(coarse, ax, az) + 0.7 * fbm(ax * 0.025 + 31, az * 0.025 + 57, 3); };
+    const double gx = (under(x + 4, z) - under(x - 4, z)) / 8, gz = (under(x, z + 4) - under(x, z - 4)) / 8, dw = under(x, z) / std::max(0.01, hypot(gx, gz));
+    const double d = std::min(dw, (m - 0.15) * 25), deepest = std::min(6.0, 0.022 * sqrt(LAKES[l].area));   /* 1.9 m deep for a pond 85 m across */
+    // The water makes a terrace through its own level, and the land's shape is kept wherever it fits inside that terrace. Inward the bed is dug to shelve
+    // through shallows about four metres wide, drop, and level off at the lake's depth, deeper for a larger lake (the coarse hollow alone is only a film
+    // deep); a bed that is deeper already is filled no higher than a curve that steepens away from the shore. Outward low ground is held up as a low bank,
+    // and high ground is cut back to a curve that steepens the same way, so a hillside reaches the water over a foot of gentle ground, not as a wall.
+    // Every depth and slope here is chosen by eye: no source gave them as numbers.
+    if (d > 0) { const double bed = y - deepest * (1 - exp(-(0.1 * d + 0.35 * std::max(0.0, d - 4)) / deepest)) + 0.6 * (h - base) * smooth(1.5, 7, d);
+      h = std::min(std::max(h, y - 0.1 * d - 0.02 * d * d), bed); }
+    else { double to = std::max(h, y + std::min(0.4, -0.06 * d)); if (dw < 0) to = std::min(to, y - 0.06 * dw + 0.02 * dw * dw);
+      h = lerp(h, to, smooth(0, 1, cbrt(m / (LAKE_EDGE / 2)))); }
   }
-  ReachHit q; if (streamQuery(x, z, q, 30)) {
+  if (brook) {
     const double bank = q.y + 0.4 + 0.3 * smooth(0, 6, q.d - q.w); if (q.d < q.w) { const double k = q.d / q.w; h = std::min(h, q.y - (0.5 + 0.22 * q.w) * (1 - k * k) - 0.12); }
-      else if (lakeAt(x, z) < 0) h = lerp(bank, h, smooth(0, 30, q.d - q.w));
+      else h = lerp(h, lerp(bank, h, smooth(0, 30, q.d - q.w)), 1 - smooth(0, LAKE_EDGE, m));   /* a lake's margin is its own: the pull fades out, with no step */
   }
   const Rect isle{GRID.x0, GRID.x0 + GRID.size, GRID.z0, GRID.z0 + GRID.size}; h = lerp(-16, h, smooth(0, 70, rectDist(x, z, isle)));
   return std::max(h, barHeight(x, z));
 }
-static std::atomic<float*> tiles[TILES * TILES]; static std::mutex tileMx[32];
-static const float* tileOf(int ti, int tj) {
-  auto& slot = tiles[tj * TILES + ti]; if (const float* t = slot.load(std::memory_order_acquire)) return t;
-  std::lock_guard<std::mutex> l(tileMx[(ti * 7 + tj) & 31]); if (const float* t = slot.load()) return t;
-  auto* t = new float[(TILE_N + 1) * (TILE_N + 1)]; const double ox = LAND.x0 + ti * TILE, oz = LAND.z0 + tj * TILE;
-  for (int j = 0; j <= TILE_N; j++) for (int i = 0; i <= TILE_N; i++) t[j * (TILE_N + 1) + i] = (float)landRaw(ox + i * CELL, oz + j * CELL);
-  slot.store(t, std::memory_order_release); return t;
+// A tile keeps its heights in steps of 1/512 m from its own lowest point, which is itself on a whole step: neighbouring tiles agree on the edge they share.
+// Building one new stretch of country asks for hundreds of tiles once. Kept for good, they grew by some 8 MB with every place visited, up to 57 MB; so a tile
+// that nobody has asked for in a while is given back, and worked out again, the same to the last bit, if somebody does.
+struct Tile { std::atomic<int> asked{0}; float lo; uint16_t h[(TILE_N + 1) * (TILE_N + 1)]; double at(int o) const { return lo + h[o] * (1.0 / 512); } };
+static std::atomic<Tile*> tiles[TILES * TILES]; static std::mutex tileMx[32]; static std::atomic<int> landNow{0}, tilesKept{0};
+static Tile* tileOf(int ti, int tj) {
+  auto& slot = tiles[tj * TILES + ti]; if (Tile* t = slot.load(std::memory_order_acquire)) return t;
+  std::lock_guard<std::mutex> l(tileMx[(ti * 7 + tj) & 31]); if (Tile* t = slot.load()) return t;
+  static thread_local std::vector<float> raw; raw.resize((TILE_N + 1) * (TILE_N + 1)); float lo = 1e9f; const double ox = LAND.x0 + ti * TILE, oz = LAND.z0 + tj * TILE;
+  for (int j = 0; j <= TILE_N; j++) for (int i = 0; i <= TILE_N; i++) {
+    const float h = (float)landRaw(ox + i * CELL, oz + j * CELL); raw[j * (TILE_N + 1) + i] = h; lo = std::min(lo, h); }
+  auto* t = new Tile; t->lo = floor(lo); for (size_t k = 0; k < raw.size(); k++) t->h[k] = (uint16_t)std::min(65535.0, floor((raw[k] - t->lo) * 512.0 + 0.5));
+  slot.store(t, std::memory_order_release); tilesKept++; return t;
 }
+int landTiles() { return tilesKept; }
+void landRest() {   // a sixty-fourth of the land each frame; a tile goes after 600 frames without a question
+  static int part = 0; const int now = ++landNow; if (FAULT == Fault::KeepLand) return; part = (part + 1) & 63;
+  for (int k = part; k < TILES * TILES; k += 64) if (Tile* t = tiles[k].load(std::memory_order_relaxed); t && now - t->asked.load(std::memory_order_relaxed) > 600) {
+    tiles[k] = nullptr; delete t; tilesKept--; }
+}
+double landOnce(double x, double z) { return landRaw(x, z); }
 double landH(double x, double z) {
   const double fx = (x - LAND.x0) / CELL, fz = (z - LAND.z0) / CELL; if (!(fx >= 0 && fz >= 0 && fx < TILE_N * TILES && fz < TILE_N * TILES)) return -24;
-  const int i = (int)fx, j = (int)fz; const float* t = tileOf(i / TILE_N, j / TILE_N); const double u = fx - i, w = fz - j;
+  const int i = (int)fx, j = (int)fz; Tile& t = *tileOf(i / TILE_N, j / TILE_N);
+    if (const int now = landNow.load(std::memory_order_relaxed); t.asked.load(std::memory_order_relaxed) != now) t.asked.store(now, std::memory_order_relaxed);
+    const double u = fx - i, w = fz - j;
     const int o = (j % TILE_N) * (TILE_N + 1) + i % TILE_N, n = TILE_N + 1;
-  return (t[o] * (1 - u) + t[o + 1] * u) * (1 - w) + (t[o + n] * (1 - u) + t[o + n + 1] * u) * w;
+  return (t.at(o) * (1 - u) + t.at(o + 1) * u) * (1 - w) + (t.at(o + n) * (1 - u) + t.at(o + n + 1) * u) * w;
 }
 
 // ================================================================= caves
@@ -235,6 +313,7 @@ void buildLand() {
       const float avg = (was[k - 1] + was[k + 1] + was[k - CN] + was[k + CN]) / 4; coarse[k] = (float)lerp(was[k], avg, 0.35); }
   }
   drain(down, order); findLakes(down); gather(down, order); joinIsland(); traceRivers(down, order); landfall.y = landRaw(landfall.x, landfall.z);
+  std::vector<float>().swap(filled); std::vector<float>().swap(flow);   // only the tracing needed them
   // one near the way in
   Dice dice{20261219}; for (int t = 0; t < 4000 && CAVES.empty(); t++) { const double a = dice() * TAU, d = 60 + dice() * (240 + t * 0.35);
     digCave(landfall.x + cos(a) * d, landfall.z + sin(a) * d, dice, 0.2); }

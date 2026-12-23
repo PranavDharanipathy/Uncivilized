@@ -64,6 +64,14 @@ export const EVIDENCE: Record<string, Rule> = {
     extra: s => { const k = s.findIndex(x => x.hidden > 0.8); return k > 0 && s.slice(0,
       k).some(x => x.hidden < 0.1) && s.at(-1)!.hidden < 0.5 ? null : 'was not seen, then hidden, then seen again'; },
   },
+  crouch: {   // down, up, down again, then a jump: about 10 s
+    events: [['crouch', 'down'], ['crouch', 'up'], ['crouch', 'down'], ['jump']], minFrames: 480, minKeys: 8,
+    // The judge sees one state per step command, and one command can be many frames, so the time down is counted in the game's own frames. Standing up in between ends it.
+    extra: (s, e) => { let from = -1, best = 0, prev = s[0]!; const rose = (a: number, b: number) => e.some(v => v.type === 'crouch' && v.what === 'up' && v.t > a && v.t <= b);
+      for (const x of s) { const down = x.low > 0.9 && x.move === 'ground'; if (!down) from = -1; else if (from < 0 || rose(prev.t, x.t)) from = x.frames;
+        if (down) best = Math.max(best, x.frames - from); prev = x; }
+      return best >= 100 && s.at(-1)!.low < 0.1 ? null : `stayed down for only ${best} frames, or did not stand up again`; },
+  },
   mainland: {   // some 750 m; at a 7 m/s gallop that is 107 s, or 6400 frames
     events: [['mission_start', 'free']], minFrames: 6000, minKeys: 8,
     extra: s => { const e = s.at(-1)!; return travelled(s) > 700 && Math.hypot(e.body[0] - e.mainland[0],

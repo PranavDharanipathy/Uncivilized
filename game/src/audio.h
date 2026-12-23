@@ -8,7 +8,8 @@ struct AudioScene { double speed = 0; bool night = false; double rain = 0; bool 
   double leaves = 0, creak = 0, windHere = 0, surf = 0, flow = 0, cave = 0, snow = 0, temp = 25, leafRain = 0; };
 struct Audio {
   std::map<std::string, int> counts;   // every effect that was played, for tests
-  void init(); void shutdown(); void volume(double v); void mute(bool m); bool running();
+  void init(); void offline(); void render(int samples, std::vector<float>& out); void shutdown();   // offline: no device; render() is asked for the sound instead
+   void volume(double v); void mute(bool m); bool running();
   void update(double dt, const AudioScene& s);
   void listen(const V& head, const V& right);       // where the ears are
   Audio& at(const V& p, double gain = 1);           // the next effect comes from there: later, quieter, duller and off to one side with distance

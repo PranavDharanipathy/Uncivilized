@@ -3,6 +3,7 @@
 #include "audio.h"
 #include "forest.h"
 #include "game.h"
+#include "heat.h"
 #include "land.h"
 
 static const V INV_IB{1 / 0.24, 1 / 0.075, 1 / 0.24}, up{0, 1, 0};
@@ -53,24 +54,33 @@ static Q basis(const V& a, const V& b, const V& c) { Q q; return q.setBasis(a, b
 
 // ================================================================= grips
 static double raySegT(const V& p1, const V& d1, const Seg* s) {
-  V rr; rr.subVectors(p1, s->a); double a = d1.dot(d1), e = s->len2, f = s->ab.dot(rr), c = d1.dot(rr), b = d1.dot(s->ab), den = a * e - b * b;
+  V rr; rr.subVectors(p1, s->a); double a = d1.dot(d1), e = s->len2(), f = s->ab.dot(rr), c = d1.dot(rr), b = d1.dot(s->ab), den = a * e - b * b;
   double S1 = den > 1e-8 ? clamp((b * f - c * e) / den, 0, 1) : 0; return clamp((b * S1 + f) / e, 0, 1);
 }
 V& anchorOf(const Grip& g, const V& root, V& o) {
   if (g.surf) return o = g.p;
-  V ax, nn; segPt(g.seg, g.t, ax); nn.subVectors(root, ax); nn.addScaledVector(g.seg->ab, -nn.dot(g.seg->ab) / g.seg->len2);
+  V ax, nn; segPt(g.seg, g.t, ax); nn.subVectors(root, ax); nn.addScaledVector(g.seg->ab, -nn.dot(g.seg->ab) / g.seg->len2());
   double l = nn.length(); if (!l) l = 1; return o.copy(ax).addScaledVector(nn, g.seg->r * 0.9 / l);
 }
 V& gripNormal(const Grip& g, const V& root, V& o) {
   if (g.surf) return o = g.n;
-  V ax; segPt(g.seg, g.t, ax); o.subVectors(root, ax); o.addScaledVector(g.seg->ab, -o.dot(g.seg->ab) / g.seg->len2); return o.normalize();
+  V ax; segPt(g.seg, g.t, ax); o.subVectors(root, ax); o.addScaledVector(g.seg->ab, -o.dot(g.seg->ab) / g.seg->len2()); return o.normalize();
 }
 static V& terrainClosest(const V& p, V& o) {
   V n; o = p; for (int k = 0; k < 4; k++) { double h = H(o.x, o.z); Hn(o.x, o.z, n); double f = (o.y - h) * n.y; o.addScaledVector(n, -f); }
   o.y = H(o.x, o.z); return o;
 }
 int nGrips() { int n = 0; for (auto& g : P.grips) n += g.has_value(); return n; }
-V& limbRoot(int i, V& out) { return toWorld(LIMBS[i].o, out); }
+V& limbRoot(int i, V& out) {   // the shoulders go with the chest: turned, one comes forward and the other goes back
+  V o = LIMBS[i].o; if (LIMBS[i].arm && P.twist != 0) { const double c = cos(P.twist), s = sin(P.twist); o.set(o.x * c + o.z * s, o.y, o.z * c - o.x * s); }
+  toWorld(o, out); return i == P.leanArm ? out.addScaledVector(camF, P.lean * 0.06) : out;
+}
+// One hand reaching turns the chest on the hips and pushes that shoulder out, as a stretching arm does; both hands reaching pull it straight again.
+static void turnChest(double h) {
+  int one = -1; for (int i = 0; i < 2; i++) if (INP.hold[i] && !P.grips[i] && !P.lost[i]) one = one < 0 ? i : 2;
+  const bool go = one >= 0 && one < 2 && P.downT <= 0 && FAULT != Fault::StiffTorso; if (go) P.leanArm = one; const double k = std::min(1.0, h * 9);
+  P.twist += ((go ? LIMBS[one].side * 35 * D2R : 0) - P.twist) * k; P.lean += ((go ? 1 : 0) - P.lean) * k; if (fabs(P.twist) < 1e-5) P.twist = 0;
+}
 static V heading() { Euler e; e.fromQ(P.gaze); return {-sin(e.y), 0, -cos(e.y)}; }
 static int gripCentroid(int lo, int hi, V& o) {
   int k = 0; V s, r, p; for (int i = lo; i < hi; i++) { if (!P.grips[i]) continue; limbRoot(i, r); anchorOf(*P.grips[i], r, p); s.add(p); k++; }
@@ -81,7 +91,7 @@ static bool barAxis(V& o) {   // horizontal axis of the branch the hands hold
     if (o.lengthSq() < 1e-4) return false; o.normalize(); return true; } }
   return false;
 }
-static void swingPivot(V& o) { for (auto& g : P.grips) if (g && g->seg && g->seg->kind == K::Vine) { o = g->seg->top; return; } gripCentroid(0, 4, o); }
+static void swingPivot(V& o) { for (auto& g : P.grips) if (g && g->seg && g->seg->kind == K::Vine) { o = g->seg->line->top; return; } gripCentroid(0, 4, o); }
 // spine along `spine`, back toward `back`; when they are nearly parallel the last good twist is kept
 static void holdPosture(const V& spine, const V& back, double kp, double h) {
   V b = back; b.addScaledVector(spine, -back.dot(spine)); if (b.lengthSq() > 0.12) P.twRef = b.normalize();
@@ -93,19 +103,24 @@ static void ropeUpdate(double h) {   // a held vine hangs from its top straight 
   V root;
   for (int i = 0; i < 4; i++) {
     auto& g = P.grips[i]; if (!g || !g->seg || g->seg->kind != K::Vine) continue; Seg* s = g->seg;
-    if (s->rk != AUDIT.steps) { s->rk = AUDIT.steps; s->rp.set(0, 0, 0); s->rn = 0; } s->rp.add(limbRoot(i, root)); s->rn++;
+    if (s->line->step != AUDIT.steps) { s->line->step = AUDIT.steps; s->line->reach.set(0, 0, 0); s->line->roots = 0; } s->line->reach.add(limbRoot(i, root)); s->line->roots++;
   }
   for (auto& g : P.grips) {
-    if (!g || !g->seg || g->seg->kind != K::Vine) continue; Seg* s = g->seg; if (!s->rn) continue;
-    V d = s->rp; d.divideScalar(s->rn).sub(s->top); double D = d.length();
+    if (!g || !g->seg || g->seg->kind != K::Vine) continue; Seg* s = g->seg; if (!s->line->roots) continue;
+    V d = s->line->reach; d.divideScalar(s->line->roots).sub(s->line->top); double D = d.length();
     if (D > 0.05) { d.divideScalar(D); setVineDir(s, d); }
-    s->gripT = g->t; s->gripP = s->top.clone().addScaledVector(s->dir, std::min(D, (1 - g->t) * s->len + P.vineStretch)); s->held = true; s->rn = 0;
+    s->line->gripT = g->t; s->line->gripP = s->line->top.clone().addScaledVector(s->line->dir, std::min(D, (1 - g->t) * s->len + P.vineStretch)); s->line->held = true;
+      s->line->roots = 0;
   }
 }
 OGrip findGrab(int i, bool assist, const V* nearP) {
   const Limb& l = LIMBS[i]; V root, pt, tmp; limbRoot(i, root);
   if (l.arm && P.held[i]) return {};
   const double reach = l.L + (assist && S.assist ? 0.34 : 0.14); OGrip best; double bs = 1e9;
+  // an arm that already carries the body cannot reach as far behind the back as in front: the shoulder is in the way, until the body turns
+  const V back = V{0, 0, 1}.applyQuaternion(P.q); const bool hung = P.mode == Mode::Climb || P.mode == Mode::Suspend || P.mode == Mode::Swing;
+  auto armTo = [&](const V& p) { if (!l.arm || !hung || FAULT == Fault::StiffTorso) return reach; V t = p.clone().sub(root); const double L = t.length();
+    return L > 1e-6 ? reach * (1 - 0.25 * smooth(0.45, 0.95, t.dot(back) / L)) : reach; };
   const V src = nearP ? *nearP : root; V ray = camF; ray.multiplyScalar(2.2);
   auto ang = [&](const V& p) { V t; t.subVectors(p, head); double L = t.length(); if (!L) L = 1; return acos(clamp(t.dot(camF) / L, -1, 1)); };
   auto holding = [&](Seg* s) { for (auto& g : P.grips) if (g && g->seg == s) return true; return false; };
@@ -121,23 +136,24 @@ OGrip findGrab(int i, bool assist, const V* nearP) {
     const double same = (!nearP && l.arm && holding(s) ? 0.45 : 0) - (air && !s->vert ? 0.22 : 0) + (air && (s->kind == K::Trunk || s->kind == K::Palm) ? 0.3 : 0) - (handSeg
       && !nearP ? 1.0 : 0);
     double t = segT(src, s); segPt(s, t, pt); double d = root.distanceTo(pt) - s->r;
-    if (leaping && tmp.subVectors(pt, P.x).dot(vd) < 0.5) continue;   // just after a leap, only what lies ahead
+    // just after a leap, only what lies ahead. The next vine counts even when it is already at arm's length: waiting for it to be further off let it slip past the hand
+    if (leaping && tmp.subVectors(pt, P.x).dot(vd) < (s->kind == K::Vine ? 0.0 : 0.5)) continue;
     if (hangBar && s != hangBar) continue;
     const double stub = (t < 0.03 && !s->prev) || (t > 0.97 && !s->next) ? 0.12 : 0;
-    if (d < reach) segGrip((l.arm && !nearP ? d + 0.5 * ang(pt) : d - 0.3 * (root.y - pt.y)) + (nearP ? pt.distanceTo(*nearP) * 1.5 : 0) + same + stub, s, t);
-    if (l.arm && !nearP) { t = raySegT(head, ray, s); segPt(s, t, pt); d = root.distanceTo(pt) - s->r; if (d < reach) segGrip(0.3 * d + 0.9 * ang(pt) - 0.25 + same, s, t); }
+    if (d < armTo(pt)) segGrip((l.arm && !nearP ? d + 0.5 * ang(pt) : d - 0.3 * (root.y - pt.y)) + (nearP ? pt.distanceTo(*nearP) * 1.5 : 0) + same + stub, s, t);
+    if (l.arm && !nearP) { t = raySegT(head, ray, s); segPt(s, t, pt); d = root.distanceTo(pt) - s->r; if (d < armTo(pt)) segGrip(0.3 * d + 0.9 * ang(pt) - 0.25 + same, s, t); }
   }
   static std::vector<Boulder*> bl; boulderNear(root, reach + 0.5, bl); V n;
   for (Boulder* b : bl) {
     n.subVectors(src, b->c).normalize(); pt.copy(b->c).addScaledVector(n, boulderRad(*b, n) * 0.995); boulderSD(*b, pt, n); double d = root.distanceTo(pt);
-    if (d < reach && n.y < 0.92) surfGrip((l.arm && !nearP ? d + 0.5 * ang(pt) : d) + (nearP ? pt.distanceTo(*nearP) * 1.5 : 0) + 0.05, pt, n, K::Rock);
+    if (d < armTo(pt) && n.y < 0.92) surfGrip((l.arm && !nearP ? d + 0.5 * ang(pt) : d) + (nearP ? pt.distanceTo(*nearP) * 1.5 : 0) + 0.05, pt, n, K::Rock);
   }
   bool wall = false; if (const double sd = airSD(root, n, &wall); wall && sd < reach + 0.4 && n.y < 0.75) {   // the wall of a cave
     pt = src; for (int k = 0; k < 4; k++) pt.addScaledVector(n, -airSD(pt, n)); const double d = root.distanceTo(pt);
-    if (d < reach && n.y < 0.75) surfGrip((l.arm && !nearP ? d + 0.5 * ang(pt) : d) + (nearP ? pt.distanceTo(*nearP) * 1.5 : 0) + 0.08, pt, n, K::Cliff);
+    if (d < armTo(pt) && n.y < 0.75) surfGrip((l.arm && !nearP ? d + 0.5 * ang(pt) : d) + (nearP ? pt.distanceTo(*nearP) * 1.5 : 0) + 0.08, pt, n, K::Cliff);
   }
   terrainClosest(src, pt); Hn(pt.x, pt.z, n); if (wall) n.y = 1;   // steep terrain is climbable rock
-  if (n.y < 0.7) { double d = root.distanceTo(pt); if (d < reach) surfGrip((l.arm && !nearP ? d + 0.5 * ang(pt) : d) + (nearP ? pt.distanceTo(*nearP) * 1.5 : 0) + 0.08,
+  if (n.y < 0.7) { double d = root.distanceTo(pt); if (d < armTo(pt)) surfGrip((l.arm && !nearP ? d + 0.5 * ang(pt) : d) + (nearP ? pt.distanceTo(*nearP) * 1.5 : 0) + 0.08,
       pt, n, K::Cliff); }
   if (hangBar && best && best->seg != hangBar) return {};
   return best;
@@ -150,7 +166,7 @@ Ground& groundProbe(const V& p0) {
     segPt(s, segT(p, s), pt); double dh = hypot(p.x - pt.x, p.z - pt.z);
     if (dh < s->cr + (P.onBranch ? 0.2 : 0.1) && pt.y < p.y + 0.05) {   // feet wrap round a branch, and hold on better once they are on it
       const double top = pt.y + s->cr; if (top <= GP.y) continue;
-      GP.y = top; GP.n.copy(up).addScaledVector(s->ab, -s->ab.y / s->len2).normalize(); GP.kind = K::Branch; GP.seg = s; GP.t = segT(p, s);
+      GP.y = top; GP.n.copy(up).addScaledVector(s->ab, -s->ab.y / s->len2()).normalize(); GP.kind = K::Branch; GP.seg = s; GP.t = segT(p, s);
     }
   }
   if (Blob* b = nullptr; P.ignoreT <= 0) if (const double top = leafTop(p, &b); top > GP.y && FAULT != Fault::NoCanopy) {   // the matted twigs on top of a crown bear a monkey
@@ -177,7 +193,7 @@ void spawn(const V& pos, double yaw, double pitch, const std::vector<SpawnGrip>&
 }
 static double easeTo(double v, double lim, double dt) { return fabs(v) <= lim ? v : sgn(v) * (lim + (fabs(v) - lim) * exp(-6 * dt)); }   // never snap the view to a limit
 void updateGaze(double yawD, double pitD, double rollD, bool level, double dt) {
-  Q nf = neckFrame();
+  Q nf = neckFrame(); P.turnT = fabs(yawD) > 1e-6 ? 0.25 : std::max(0.0, P.turnT - dt); if (P.mode != Mode::Swing) P.unwind = false;
   const bool dragged = FAULT == Fault::ClimbTilt && P.mode == Mode::Climb;   // the old bug: the body pulled the view off the trunk, so "up" was no longer up
   const bool tumbling = P.mode == Mode::Air && P.tumbling;   // thrown off a hold, the head goes with the body
   if (P.mode != Mode::Swing && P.mode != Mode::Suspend && !dragged && !tumbling) {
@@ -190,6 +206,7 @@ void updateGaze(double yawD, double pitD, double rollD, bool level, double dt) {
     // Hanging: the view belongs to the swinging body, steadied by eyes and neck, and really does go upside down.
     Q gc = nf; gc.multiply(P.rel); Q ig = P.gaze; ig.invert(); Q a = gc; a.multiply(ig); if (a.w < 0) a.set(-a.x, -a.y, -a.z, -a.w);
     Q b; b.set(0, a.y, 0, a.w).normalize(); a.multiply(b.invert()); b.identity().slerp(a, 1 - S.stab); P.gaze.premultiply(b).normalize();
+    if (P.unwind) P.gaze.premultiply(a.setFromAxisAngle(up, P.w.y * dt));   /* the arms turn the body, and the head with it */
     V ax = V{0, 1, 0}.applyQuaternion(nf); P.gaze.premultiply(a.setFromAxisAngle(ax, yawD)); P.gaze.multiply(a.setFromAxisAngle({1, 0, 0}, pitD));
     V f = V{0, 0, -1}.applyQuaternion(P.gaze), r = V{1, 0, 0}.applyQuaternion(P.gaze), c; c.crossVectors(f, up);
     const double upright = smooth(-0.1, 0.5, ax.y);   // upside down, "level" means level with your own body; pulling to the horizon would wedge the view sideways
@@ -209,11 +226,23 @@ static void moveOnPlane(const V& n, double lx, double ly, V& out, bool preferUp)
   c = a; c.multiplyScalar(1 - k).addScaledVector(b, k * (camF.dot(n) < 0 || preferUp ? 1 : -1)); if (c.lengthSq() > 1e-6) c.normalize();
   out.copy(c).multiplyScalar(ly).addScaledVector(e, lx);
 }
+// On a trunk, forward means where the eyes are going. Looking up it is up the wood, looking well down it is down the wood, however far round the trunk the head is
+// turned; only a level look past the trunk takes the body round it. Sideways is always round.
+static void moveOnWood(const V& n, const V& axis, double lx, double ly, V& out) {
+  moveOnPlane(n, lx, ly, out, true); if (FAULT == Fault::Spiral) return;
+  V side = camR, fwd; side.addScaledVector(n, -camR.dot(n)); side.addScaledVector(axis, -side.dot(axis)); if (side.lengthSq() > 1e-6) side.normalize();
+  const double tilt = camF.dot(axis), along = smooth(0.12, 0.38, fabs(tilt)); moveOnPlane(n, 0, 1, fwd, true);
+  fwd.multiplyScalar(1 - along).addScaledVector(axis, along * (tilt > 0 || fwd.dot(axis) > 0.5 ? 1 : -1)); if (fwd.lengthSq() > 1e-6) fwd.normalize();
+  out.copy(fwd).multiplyScalar(ly).addScaledVector(side, lx);
+}
 
 // ================================================================= contacts
 struct Contact { V p, n; double l, vin, mu, e; K kind; };
 static std::vector<Contact> contacts;
 static double contactVin(const V& p, const V& n) { V r, v; r.subVectors(p, P.x); v.crossVectors(P.w, r).add(P.v); return v.dot(n); }
+// Skin on bark. Skin sliding on flat cork: 0.76 (r-body B; ledger skin-bark). Bark is not flat: its ridges stop the skin like small steps, which adds the slope of
+// the steps to the angle at which it slides (Patton's law for rough joints). The 15 degrees are tuned, not measured.
+constexpr double SKIN_BARK = 0.76, BARK_STEP = 15 * D2R;
 static void collide(double h) {
   V cw, n, e, d, pt; static std::vector<Boulder*> bl;
   auto hit = [&](const V& nn, double r, double depth, double mu, double rest, K kind) {
@@ -226,11 +255,14 @@ static void collide(double h) {
     if (sd < 0) { hit(n, c.r, -sd, P.slipT > 0 ? 0.08 : P.inWater ? 0.25 : 0.9, 0.12, wall ? K::Rock : K::Ground); auto& ct = contacts.back();
       if (ct.vin < -6) ct.kind = matAt(cw.x, cw.z); toWorld(c.o, cw); }
     for (Seg* s : query(cw, c.r + 1.2)) {
-      if (s->kind == K::Vine || (s == P.ignoreSeg && P.ignoreT > 0) || cw.distanceTo(s->c) > s->rad + c.r + 0.2) continue;
-      segPt(s, segT(cw, s), pt); d.subVectors(cw, pt); double D = d.length(), md = s->cr + c.r;
+      if (s->kind == K::Vine || (s == P.ignoreSeg && P.ignoreT > 0) || cw.distanceTo(s->c()) > s->rad() + c.r + 0.2) continue;
+      const double st = segT(cw, s); segPt(s, st, pt); d.subVectors(cw, pt); double D = d.length(), md = s->cr + c.r;
+      // a trunk is as thick to the body as it looks, foot and all
+      if (s->r > 0.1 && D < 2.1 * s->r + c.r && FAULT != Fault::SeeThrough) md = std::max(md, woodR(s, st, cw) * 0.98 + c.r);
       // a thin twig bends out of the way rather than stopping you
       if (D < md && D > 1e-5) { d.divideScalar(D); const bool twig = s->bough >= 0 && s->r < 0.07 && FAULT != Fault::NoBrush;
-        hit(d, c.r, (md - D) * (twig ? 0.2 : 1), 0.8, 0.05, K::Wood); loadSeg(s, segT(cw, s),
+        static const double rough = tan(atan(SKIN_BARK) + BARK_STEP);
+        hit(d, c.r, (md - D) * (twig ? 0.2 : 1), twig || FAULT == Fault::SlickBark ? 0.8 : rough, 0.05, K::Wood); loadSeg(s, st,
           d.clone().multiplyScalar(-contacts.back().l / (h * h) - (twig ? (md - D) * 2600 : 0)), MASS * 0.4); toWorld(c.o, cw); }
     }
     boulderNear(cw, c.r + 0.3, bl);
@@ -269,7 +301,51 @@ static void shimmy(double h, double mag, const V& mv) {
 }
 static void letGoAll() { for (int i = 0; i < 4; i++) { P.grips[i].reset(); P.pending[i].reset(); P.relatch[i] = true; } }
 static bool anySegGrip() { for (auto& g : P.grips) if (g && g->seg) return true; return false; }
-static void climbLimbs(double h, const V& mv, double mag, double spd) {
+constexpr double CLING = 0.5;   // how hard one planted hand or foot resists sliding round the wood, as a share of body weight
+static bool sameWood(const Seg* a, const Seg* b) { return a && b && (a == b || a->next == b || a->prev == b); }
+// The wood being climbed is the one most limbs are on, unless the eyes follow another that is held as well: that is how you choose at a fork.
+static bool atFork(const Seg* arm) {   // another limb is at the very end of the trunk this arm grows from
+  for (auto& q : P.grips) if (q && q->seg && q->seg != arm && q->seg->vert && !q->seg->next && q->t > 0.85) return true; return false; }
+// A plank root is a wall that leads up to its trunk. Climbing it, the trunk beside you is the wood you are going up.
+static bool onPlank(const Seg* s) { return FAULT != Fault::Spiral && s && s->host && s->kind != K::Vine; }
+static Seg* trunkBeside(Seg* rail) {
+  Seg* s = rail->host; if (!s || s->gone) return nullptr; while (s->next && segT(P.x, s) > 0.99) s = s->next; V p; segPt(s, segT(P.x, s), p);
+    return p.distanceTo(P.x) < s->r + 1.0 ? s : nullptr; }
+static Seg* climbedWood() {
+  Seg* best = nullptr; double bs = -1e9;
+  for (auto& g : P.grips) if (g && g->seg && g->seg->kind != K::Vine && (g->seg->vert || (FAULT != Fault::Spiral && fabs(g->seg->ab.y) > 0.3 * g->seg->len && atFork(g->seg)))) {
+    Seg* s = g->seg; if (FAULT == Fault::Spiral) return s; double n = 0;
+    for (auto& q : P.grips) if (q && sameWood(q->seg, s)) n++;
+    const double sc = n + 4 * camF.dot(s->ab) / s->len * sgn(s->ab.y) + s->r * 0.5; if (sc > bs) { bs = sc; best = s; } }
+  if (onPlank(best)) if (Seg* s = trunkBeside(best)) return s;
+  return best;
+}
+// A branch beside the way up is a rung, not an anchor. Once the shoulder has come level with it the limb steps on, back to the wood being climbed, instead of
+// holding the body there and turning it round the branch. A hold you are looking at is kept: that is how you ask to stay on it.
+static bool stepPast(int i, const Grip& g, Seg* wood, const V& mv, const V& root, const V& hold) {
+  const bool wall = onPlank(g.seg); if (!wood || FAULT == Fault::Spiral || sameWood(g.seg, wood) || nGrips() < (wall ? 2 : 3)) return false;
+    const double L = LIMBS[i].L, up_ = mv.dot(wood->ab) / wood->len;
+  if (fabs(up_) < 0.6) return false; V d = hold, look; d.sub(root); look.subVectors(hold, head).normalize();
+  if (!wall && d.dot(mv) > (i < 2 ? 0.3 : -0.35) * L && d.length() < L * 0.98) return false; if (!wall && look.dot(camF) > 0.94 && d.length() < L) return false;
+  V to = root; to.addScaledVector(mv, L * (i < 2 ? 0.55 : 0.2)); Seg* s = wood; double t = segT(to, s);
+  if (up_ > 0 && t > 0.9 && !s->next) return false;   // the way up has run out here: the arm of the fork is the way on
+  if (t > 0.99 && s->next) { s = s->next; t = segT(to, s); } else if (t < 0.01 && s->prev) { s = s->prev; t = segT(to, s); }
+  V p; segPt(s, t, p); if (p.distanceTo(root) - s->r > L + 0.2) return false; Grip n; n.seg = s; n.t = t; P.pending[i] = n; P.transit[i] = 0.14; return true;
+}
+// Where the wood being climbed ends in a fork, a limb reaches on to whichever arm of the fork you are looking along, one limb at a time.
+static bool stepFork(int i, const Grip& g, const V& mv, const V& root) {
+  if (FAULT == Fault::Spiral || nGrips() < 3 || !g.seg) return false; Seg* s = g.seg; const double go = mv.dot(s->ab) / s->len;
+  if (go < 0.6 || g.t < 0.93 || s->next) return false; V tip, p, mid, dir; segPt(s, 1, tip); Seg* best = nullptr; double bs = 0.1, bt = 0; const double L = LIMBS[i].L;
+  for (Seg* o : query(tip, 1.0)) {
+    if (o == s || o->kind == K::Vine || o->r < 0.05 || o->r > s->r * 1.6) continue; const double t0 = segT(tip, o); segPt(o, t0, p);
+      if (p.distanceTo(tip) > s->r + o->r + 0.15) continue;
+    for (const double way : {1.0, -1.0}) {   // both ways along the arm, if there is wood that way
+      const double t = t0 + way * 0.3 / o->len; if (t < 0 || t > 1) continue; segPt(o, t, mid); if (mid.distanceTo(root) - o->r > L + 0.15) continue;
+      dir.copy(o->ab).multiplyScalar(way / o->len); const double sc = camF.dot(dir) + 0.4 * dir.dot(mv); if (dir.dot(mv) > 0.05 && sc > bs) { bs = sc; best = o; bt = t; } }
+  }
+  if (!best) return false; Grip n; n.seg = best; n.t = bt; P.pending[i] = n; P.transit[i] = 0.14; return true;
+}
+static void climbLimbs(double h, const V& mv, double mag, double spd, Seg* wood) {
   int inTransit = 0; for (double t : P.transit) if (t > 0) inTransit++; V root, t, e, d;
   for (int i = 0; i < 4; i++) {
     auto& g = P.grips[i]; if (!g) continue; limbRoot(i, root); const double L = LIMBS[i].L;
@@ -282,9 +358,11 @@ static void climbLimbs(double h, const V& mv, double mag, double spd) {
           g->t = 0.99; }
       }
       anchorOf(*g, root, e); d.subVectors(e, root);
+      if (mag > 0.1 && inTransit == 0 && (stepPast(i, *g, wood, mv, root, e) || (wood && stepFork(i, *g, mv, root)))) { g.reset(); inTransit++; ev("step", "", "", i); continue; }
       if (d.length() > L + 0.42) { g.reset(); ev("release", "auto", "", i); }
     } else {   // rock: step a trailing limb forward while at least two others stay planted
       anchorOf(*g, root, e); d.subVectors(e, root); double dist = d.length();
+      if (mag > 0.1 && inTransit == 0 && stepPast(i, *g, wood, mv, root, e)) { g.reset(); inTransit++; ev("step", "", "", i); continue; }   // off the rock, on to the tree
       if (mag > 0.1 && inTransit == 0 && nGrips() >= 3 && (d.dot(mv) < -0.15 * L || dist > 0.9 * L)) {
         V target = root; target.addScaledVector(mv, L * 0.55); OGrip ng = findGrab(i, true, &target);
         if (ng && ng->surf && ng->p.distanceTo(g->p) > 0.08) { g.reset(); P.transit[i] = 0.14; P.pending[i] = ng; inTransit++; }
@@ -325,10 +403,10 @@ static Seg* crownAbove(V& at) {
   if (camF.y < 0.5) return nullptr; Seg* hold = nullptr; for (auto& g : P.grips) if (g && g->seg && g->seg->vert && g->seg->kind != K::Vine) hold = g->seg;
     if (!hold) return nullptr;
   static std::vector<Blob*> near_; blobsNear(P.x.clone().add({0, 1.6, 0}), 0.9, near_); double best = P.x.y + 0.5;
-  for (Blob* b : near_) { if (b->r < 1.15) continue; const double top = b->p.y + b->r * 0.47; if (top > best && top < P.x.y + 4.4 && hypot(b->p.x - P.x.x,
+  for (Blob* b : near_) { if (b->r < BEARS) continue; const double top = b->p.y + b->r * 0.47; if (top > best && top < P.x.y + 4.4 && hypot(b->p.x - P.x.x,
     b->p.z - P.x.z) < b->r * 0.9) { best = top; at = {lerp(P.x.x, b->p.x, 0.5), top, lerp(P.x.z, b->p.z, 0.5)}; } }
   // not while there is more tree above
-  if (best <= P.x.y + 0.5) return nullptr; for (Blob* b : near_) if (b->r >= 1.15 && b->p.y + b->r * 0.47 > best + 1) return nullptr; return hold;
+  if (best <= P.x.y + 0.5) return nullptr; for (Blob* b : near_) if (b->r >= BEARS && b->p.y + b->r * 0.47 > best + 1) return nullptr; return hold;
 }
 // Which branch would a pull-up put you on? The one you hang from when you look up, or the one you look at while on a trunk.
 Seg* mountTarget() {
@@ -381,7 +459,8 @@ static void jumpPhase(int& n) {
     AU.leap();
   } else if (P.inWater) { P.v.y = std::max(P.v.y, 2.6); P.v.addScaledVector(camF.clone().setY(0), 1.2); ev("stroke"); stir(P.x, -0.03, 0.35); }
   else if (P.mode == Mode::Ground || (P.mode == Mode::Air && P.coyote > 0)) { P.coyote = P.jumpBuf = 0;
-    P.v.y = 4.7 * (P.stamInf || P.stam > 0.1 ? 1 : 0.6) * (0.45 + 0.55 * P.legs);
+    // from a crouch the legs push over a longer way, and speed goes with the square root of that way for the same force
+    P.v.y = 4.7 * sqrt(1 + CROUCH * P.low / 0.30) * (P.stamInf || P.stam > 0.1 ? 1 : 0.6) * (0.45 + 0.55 * P.legs); P.crouched = false;
     if (GP.seg) loadSeg(GP.seg, GP.t, {0, -MASS * 4.7 / H_STEP, 0}, 0);   // what it stands on is kicked down
     P.v.addScaledVector({-sin(P.facing), 0, -cos(P.facing)}, INP.ly * 1.3); ev("jump"); AU.hup(); P.stam -= 0.04; }
   else if (P.mode == Mode::Down) P.downT = std::min(P.downT, 0.1);
@@ -397,9 +476,10 @@ static void standUp(const V& nose, const V& upDir, double kp, double kd, double 
   b.copy(upDir).addScaledVector(nose, -upDir.dot(nose)).normalize(); c.crossVectors(nose, b); pdTorque(basis(c, nose, b), kp, kd, h, maxErr); }
 
 static void forceGround(double h, double mag, double above, const Ground& gp, V& f) {
-  const bool rear = mag < 0.15 && camF.y > 0.42 && !P.onBranch; P.rear += ((rear ? 1 : 0) - P.rear) * std::min(1.0, h * 4);   // rear up on the hind legs to reach high food
+  // rear up on the hind legs to reach high food
+  const bool rear = mag < 0.15 && camF.y > 0.42 && !P.onBranch && !P.crouched; P.rear += ((rear ? 1 : 0) - P.rear) * std::min(1.0, h * 4);
   const double soft = gp.kind == K::Canopy ? 0.55 : 1, kL = MASS * 160 * soft, cL = MASS * 21 * soft, Fn = std::max(0.0,
-    kL * (0.36 + 0.26 * P.rear - above) - cL * P.v.y + MASS * G * 0.97); f.y += Fn;
+    kL * (0.36 + 0.26 * P.rear - CROUCH * P.low - above) - cL * P.v.y + MASS * G * 0.97); f.y += Fn;
   if (gp.seg) loadSeg(gp.seg, gp.t, {0, -Fn, 0}, MASS);
   V mv, g, a, d; moveOnPlane(gp.n, INP.lx, INP.ly, mv, false);
   double along = 0;
@@ -410,7 +490,8 @@ static void forceGround(double h, double mag, double above, const Ground& gp, V&
   // slower uphill, a little faster down
   V go = mv; if (go.lengthSq() > 1e-6) go.normalize(); const double climb = go.y, hill = clamp(1 - 0.75 * std::max(0.0, climb) + 0.12 * std::max(0.0, -climb), 0.45, 1.1);
   const double deepSnow = matAt(P.x.x, P.x.z) == K::Snow && gp.kind == K::Terrain ? 0.72 : 1;
-  const double spd = (INP.sprint && (P.stamInf || P.stam > 0.05) ? 7 : 3) * (P.onBranch ? 0.85 : 1) * (P.inWater ? 0.5 : 1) * (gp.kind == K::Rock ? 1 : hill) * deepSnow * P.legs;
+  const double spd = (INP.sprint && (P.stamInf || P.stam > 0.05) ? 7 : 3) * (P.onBranch ? 0.85 : 1) * (P.inWater ? 0.5 : 1) * (gp.kind == K::Rock ? 1 : hill) * deepSnow * P.legs
+    * (1 - 0.45 * P.low);
   g.copy(mv).multiplyScalar(spd * mag).sub(a.copy(P.v).addScaledVector(gp.n, -P.v.dot(gp.n))); const double fric = 1.2 * Fn;   // a monkey's palms and soles hold in the wet
   g.multiplyScalar(MASS * 12); if (g.length() > fric) g.setLength(fric); f.add(g);
   if (narrow && (mag < 0.1 || fabs(along) > 0.45)) {   // balance: lean back over the branch
@@ -423,19 +504,31 @@ static void forceGround(double h, double mag, double above, const Ground& gp, V&
 }
 static void forceClimb(double h, double mag, Seg* climbSeg, V& f) {
   V nn, root, t, d, mv, g, a, b;
-  for (int i = 0; i < 4; i++) if (P.grips[i]) { limbRoot(i, root); gripNormal(*P.grips[i], root, t); nn.add(t); } nn.normalize();
+  const bool wood = climbSeg && climbSeg->kind != K::Vine && FAULT != Fault::Spiral;   // which way the body faces is set by what it climbs, not by a branch in one hand
+  for (int i = 0; i < 4; i++) if (auto& q = P.grips[i]; q && (!wood || sameWood(q->seg, climbSeg))) { limbRoot(i, root); gripNormal(*q, root, t); nn.add(t); }
+  // every hold is still on the plank root that leads to it
+  if (nn.lengthSq() < 1e-6) for (int i = 0; i < 4; i++) if (auto& q = P.grips[i]) { limbRoot(i, root); gripNormal(*q, root, t); nn.add(t); }
+  nn.normalize();
   if (climbSeg) { d.copy(climbSeg->ab).normalize(); if (d.y < 0) d.negate(); } else d.copy(up).addScaledVector(nn, -up.dot(nn)).normalize();
-  moveOnPlane(nn, INP.lx, INP.ly, mv, true);
+  if (climbSeg) moveOnWood(nn, d, INP.lx, INP.ly, mv); else moveOnPlane(nn, INP.lx, INP.ly, mv, true);
   const double spd = (INP.sprint ? 2.4 : 1.5) * mag;
   if (climbSeg && climbSeg->r < 0.08) {   // on a vine the body swings round so that it faces where you look
     g = camF; g.y = 0;
     if (g.lengthSq() > 0.05) { g.normalize().negate(); t = nn; t.setY(0).normalize(); V tang; tang.crossVectors(up, t);
       double side = tang.dot(g), behind = t.dot(g), err = behind > 0 ? side : sgn(side ? side : 1); f.addScaledVector(tang, MASS * (9 * err - 5 * P.v.dot(tang))); }
   }
+  // Skin on bark does not slide until the push round the wood beats the friction of the holds, so the body stays on the side it chose until the player goes round.
+  if (wood) {
+    V at, side; segPt(climbSeg, segT(P.x, climbSeg), at); side.subVectors(P.x, at); const double out = side.addScaledVector(d, -side.dot(d)).length(); side.normalize();
+    V round = mv; round.addScaledVector(d, -mv.dot(d)).addScaledVector(side, -round.dot(side));
+    if (!P.clingOn || !sameWood(P.clingOn, climbSeg) || P.cling.lengthSq() < 0.5 || round.length() * mag > 0.12) P.cling = side;
+    P.clingOn = climbSeg; P.cling.addScaledVector(d, -P.cling.dot(d)).normalize(); V slip = P.cling; slip.addScaledVector(side, -slip.dot(side)).multiplyScalar(out * MASS * 60);
+    const double hold = nGrips() * CLING * MASS * G, s = slip.length(); if (s > hold) slip.multiplyScalar(hold / s); f.add(slip);
+  }
   if (climbSeg && climbSeg->kind == K::Vine) f.addScaledVector(d, MASS * (9 * (mv.dot(d) * spd - P.v.dot(d)) + G * 0.97 * d.y));
   else { f.y += MASS * G * 0.97; g.copy(mv).multiplyScalar(spd).sub(P.v); f.addScaledVector(g, MASS * 9); }
   b = nn; b.addScaledVector(d, -b.dot(d)).normalize(); a.crossVectors(d, b); pdTorque(basis(a, d, b), 70, 16, h, 0.9); P.climbPhase += h * mag * spd * 3.2;
-    climbLimbs(h, mv, mag, spd);
+    climbLimbs(h, mv, mag, spd, wood ? climbSeg : nullptr);
 }
 // a driven pendulum: the stick sets the swing you want, hips and legs pump energy in (or out) in phase with the motion
 static void forceSwing(double h, double mag, int hands, V& f) {
@@ -460,7 +553,10 @@ static void forceSwing(double h, double mag, int hands, V& f) {
     }
   }
   V hc, sp; gripCentroid(hands > 0 ? 0 : 2, hands > 0 ? 2 : 4, hc); if (hands > 0) sp.subVectors(hc, P.x); else sp.subVectors(P.x, hc); sp.normalize();
-  if (!lift) holdPosture(sp, heading().negate(), hands > 0 ? 34 : 26, h);
+  if (hands < 2 || P.turnT > 0) P.unwind = false;   // crossed arms push the body back round until the player turns, lets go, or they hang straight again
+  if (P.unwind) { V r1, e0, e1; limbRoot(0, root); limbRoot(1, r1); anchorOf(*P.grips[0], root, e0); anchorOf(*P.grips[1], r1, e1); r1.sub(root); e1.sub(e0);
+    P.unwind = r1.x * e1.x + r1.z * e1.z < 0.7 * hypot(r1.x, r1.z) * hypot(e1.x, e1.z); }
+  if (!lift) holdPosture(sp, P.unwind ? V{0, 0, 1}.applyQuaternion(P.q) : heading().negate(), hands > 0 ? 34 : 26, h);
   if (lift && !P.cand[2] && !P.cand[3]) {   // asking for a foot grip swings the hips up toward the hands
     auto& hg = P.grips[0] ? P.grips[0] : P.grips[1];
     if (hg && !(P.kickT > 0) && P.x.y - H(P.x.x, P.x.z) < 0.6 && P.v.y < 1) { P.v.y += 3.4; P.kickT = 0.8; ev("kick"); }
@@ -469,8 +565,16 @@ static void forceSwing(double h, double mag, int hands, V& f) {
   }
   P.kickT -= h;
 }
+// Slung under a limb that slopes, forward means what it means on a trunk: looking well up it is up the limb, looking well down it is down the limb.
+static void alongSlope(V& mv) {
+  if (FAULT == Fault::Spiral || INP.ly <= 0) return; Seg* s = nullptr;
+  for (auto& g : P.grips) if (g) { if (!g->seg || g->seg->kind == K::Vine || (s && !sameWood(s, g->seg))) return; if (!s) s = g->seg; }
+  if (!s || fabs(s->ab.y) < 0.3 * s->len) return; const double k = smooth(0.6, 0.85, fabs(camF.y)) * INP.ly; if (k <= 0) return;
+  mv.multiplyScalar(1 - k).addScaledVector(s->ab, k * sgn(s->ab.y) * sgn(camF.y) / s->len);
+}
 static void forceSuspend(double h, double mag, V& f) {
-  V mv, g, hc, fc, sp; moveOnPlane(up, INP.lx, INP.ly, mv, false); shimmy(h, mag, mv); g.copy(mv).multiplyScalar((INP.sprint ? 1.8 : 1.2) * mag).sub(P.v.clone().setY(0));
+  V mv, g, hc, fc, sp; moveOnPlane(up, INP.lx, INP.ly, mv, false); alongSlope(mv); shimmy(h, mag, mv);
+    g.copy(mv).multiplyScalar((INP.sprint ? 1.8 : 1.2) * mag).sub(P.v.clone().setY(0));
     f.addScaledVector(g, MASS * 5);
   const int kh = gripCentroid(0, 2, hc), kf = gripCentroid(2, 4, fc);
   if (kh && kf) { sp.subVectors(hc, fc); if (sp.lengthSq() < 1e-4) sp = up; holdPosture(sp.normalize(), {0, -1, 0}, 30, h); }   // sloth hang
@@ -490,15 +594,33 @@ static void forceSwim(double h, double mag, V& f) {
 static const double VINE_K = 620, VINE_C = 46; static V pulls[4];   // how hard each limb pulls on what it holds, smoothed over 30 ms: the branch answers with its own spring
 static void passOn(int i, Seg* s, double t, const V& n, double dl, double h) { pulls[i].lerp(n.clone().multiplyScalar(-dl / (h * h)), std::min(1.0, h * 33));
   loadSeg(s, t, pulls[i], MASS / std::max(1, nGrips())); }
+// Where two straight lines come closest: s along a-b, t along c-d.
+void nearest(const V& a, const V& b, const V& c, const V& d, double& s, double& t) {
+  const V u = b.clone().sub(a), v = d.clone().sub(c), w = a.clone().sub(c); const double uu = std::max(u.lengthSq(), 1e-9), vv = std::max(v.lengthSq(), 1e-9), uv = u.dot(v),
+    uw = u.dot(w), vw = v.dot(w), D = uu * vv - uv * uv; s = D > 1e-9 * uu * vv ? clamp((uv * vw - vv * uw) / D, 0, 1) : 0; t = clamp((uv * s + vw) / vv, 0, 1);
+  s = clamp((uv * t - uw) / uu, 0, 1);
+}
+// Two limbs that hold on, crossed: they lie against each other and cannot pass through. Each pushes the other's shoulder aside, equally and oppositely, and that is
+// what turns a body hanging by crossed arms back the way it came (the way a swing with twisted ropes unwinds). A slack limb bends out of the way instead.
+constexpr double LIMB_GAP = 0.09;   // two forearms side by side
+static void crossedLimbs(double h) {
+  if (FAULT == Fault::GhostLimbs) return; V r[4], e[4]; bool taut[4]{}; double s, t;
+  for (int i = 0; i < 4; i++) if (auto& q = P.grips[i]) { limbRoot(i, r[i]); anchorOf(*q, r[i], e[i]); taut[i] = r[i].distanceTo(e[i]) > 0.85 * LIMBS[i].L; }
+  for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) if (taut[i] && taut[j]) {
+    nearest(r[i], e[i], r[j], e[j], s, t); V n = r[i].clone().lerp(e[i], s).sub(r[j].clone().lerp(e[j], t)); const double D = n.length();
+    // hands may hold the same place
+    if (D >= LIMB_GAP || D < 1e-5 || (s > 0.97 && t > 0.97)) continue; if (j == 1 && P.turnT <= 0) P.unwind = true; n.divideScalar(D); const double c = LIMB_GAP - D;
+    pbd(r[i], n, c * (1 - s), 1e-5, h); pbd(r[j], n.negate(), c * (1 - t), 1e-5, h); }
+}
 static void constrainLimbs(double h) {
   V root, e, d; int onVine = 0; P.vineStretch = 0;   // only limbs that are pulling share the load
   for (int i = 0; i < 4; i++) { auto& q = P.grips[i]; if (q && q->seg && q->seg->kind == K::Vine && limbRoot(i,
-      root).distanceTo(q->seg->top) > (1 - q->t) * q->seg->len + std::max(q->L, LIMBS[i].L)) onVine++; }
+      root).distanceTo(q->seg->line->top) > (1 - q->t) * q->seg->len + std::max(q->L, LIMBS[i].L)) onVine++; }
   onVine = std::max(onVine, 1); const double rsj = P.mode == Mode::Climb ? 1 : 0.3;   // shoulders and hips are ball joints
   for (int i = 0; i < 4; i++) {
     auto& q = P.grips[i]; if (!q) continue; limbRoot(i, root); anchorOf(*q, root, e); d.subVectors(root, e); const double len = d.length(), L0 = LIMBS[i].L;
     if (q->L < 0) q->L = std::max(L0, len); q->L = std::max(L0, q->L - 2.2 * h); const double L = q->L;   // a long-reach catch is reeled in, not snapped
-    if (q->seg && q->seg->kind == K::Vine) { Seg* sv = q->seg; d.subVectors(root, sv->top); double D = d.length(), Lr = (1 - q->t) * sv->len + L; if (D > Lr) {
+    if (q->seg && q->seg->kind == K::Vine) { Seg* sv = q->seg; d.subVectors(root, sv->line->top); double D = d.length(), Lr = (1 - q->t) * sv->len + L; if (D > Lr) {
       d.divideScalar(D).negate(); P.vineStretch = std::max(P.vineStretch, D - Lr); const double dl = pbdSpring(root, d, D - Lr, VINE_K / onVine, VINE_C / onVine, h, rsj);
         if (sv->host) passOn(i, sv->host, sv->hostT, d, dl, h); } }
     else if (len > L) { d.divideScalar(len).negate(); const double dl = pbd(root, d, len - L, 2e-6, h, rsj); if (q->seg) passOn(i, q->seg, q->t, d, dl, h); }
@@ -506,9 +628,11 @@ static void constrainLimbs(double h) {
     if (P.mode == Mode::Climb && len > 0.62 * L) { limbRoot(i, root); d.subVectors(root, e); double l2 = d.length(); if (l2 > 0.62 * L) { d.divideScalar(l2).negate();
       pbd(root, d, l2 - 0.62 * L, 0.0025, h); } }
   }
+  crossedLimbs(h);
   if (P.mode == Mode::Swing || P.mode == Mode::Suspend) for (int i = 0; i < 4; i++) {
     auto& q = P.grips[i]; if (!q) continue; limbRoot(i, root); const double gl = q->L > 0 ? q->L : LIMBS[i].L; double over;
-    if (q->seg && q->seg->kind == K::Vine) over = root.distanceTo(q->seg->top) - ((1 - q->t) * q->seg->len + gl); else { anchorOf(*q, root, e); over = root.distanceTo(e) - gl; }
+    if (q->seg && q->seg->kind == K::Vine) over = root.distanceTo(q->seg->line->top) - ((1 - q->t) * q->seg->len + gl); else { anchorOf(*q, root, e);
+      over = root.distanceTo(e) - gl; }
     if (over > (q->seg && q->seg->kind == K::Vine ? 1.2 : 0.3)) { q.reset(); P.limbCd[i] = 0.3; ev("release", "auto", "", i); }
   }
 }
@@ -527,9 +651,34 @@ static void contactVelocities(double h) {   // friction and restitution
 static std::vector<std::pair<Seg*, double>> brushing;   // the limbs whose leaves the body is pushing through
 static V air; static bool inLeaves = false;   // the wind where the body is, and whether it is crashing through a crown
 static void feelAir() {
+  if (AUDIT.steps % 60 == 1) { const HeatAt q = heatAt(P.x); P.skinAir = q.air; P.airRho = FAULT == Fault::ThinAir ? 0.8 : q.rho; if (q.water) P.skinWater = q.water; }
   if (AUDIT.steps % 4) return; air = windAt(P.x); static std::vector<Blob*> bl; blobsNear(P.x, 0, bl); inLeaves = !bl.empty(); brushing.clear();
     for (Blob* b : bl) if (b->on) brushing.push_back({b->on, b->t}); if (const Bush* b = bushAt(P.x);
     b && P.mode == Mode::Ground) air.multiplyScalar(0.3);
+}
+// What the water does to the body, part by part (head and chest, belly, hips). Each part is lifted by the water it pushes aside, pressed towards the hollows of a sloping
+// surface, and dragged by the water that moves past it; where the flow differs from one end of the body to the other, it turns the body.
+static double carriedWater = 0;   // kg of water that has to speed up with the body: half of what it pushes aside, as for a sphere
+static void waterForces(double h, double sub, const Water* wi, V& f, V& still) {
+  V cw, vr, run[3], mean, axis = V{0, 1, 0}.applyQuaternion(P.q);
+    const double salt = wi[1].fresh ? 1 : 1.025, rho = FAULT == Fault::FlatFloat ? 900 : waterDensity(P.skinWater) * salt; double all = 0;
+  for (int k = 0; k < 3; k++) { auto& cl = COLL[k]; if (cl.sub <= 0) continue; toWorld(cl.o, cw); V own; flowAt(cw.x, cw.z, own); run[k] = own.add(wi[k].cur);
+    const double lift = rho * G * BODY_VOL * cl.vol * cl.sub * 1.04, under = exp(-1.5 * std::max(0.0, wi[k].y - cw.y - cl.r)), e = 0.15;
+    const double sx = wi[k].sx + (rippleAt(cw.x + e, cw.z) - rippleAt(cw.x - e, cw.z)) / (2 * e), sz = wi[k].sz + (rippleAt(cw.x, cw.z + e) - rippleAt(cw.x, cw.z - e)) / (2 * e);
+    applyForceAt({-lift * under * clamp(sx, -0.6, 0.6), lift, -lift * under * clamp(sz, -0.6, 0.6)}, cw, h); mean.addScaledVector(run[k], cl.sub * cl.vol); all += cl.sub * cl.vol;
+      }
+  if (all > 0) mean.multiplyScalar(1 / all);
+  // tuned
+  for (int k = 0; k < 3; k++) if (auto& cl = COLL[k]; cl.sub > 0) { toWorld(cl.o, cw); applyForceAt(run[k].clone().sub(mean).multiplyScalar(45 * cl.sub * cl.vol), cw, h); }
+  // drag grows with the square of the speed; a body lying along its way slips through at half of what it meets broadside. Cold water is thicker, which the slow part feels
+  const double deep = clamp((P.headDepth - 0.4) / 1.6, 0, 1); vr.copy(still).sub(mean.multiplyScalar(1 - 0.65 * deep));
+      /* still: P.v already holds this step's lift, but not the weight */
+    const double speed = vr.length(), along = speed > 1e-6 ? fabs(vr.dot(axis)) / speed : 1,
+    part = std::min(1.0, sub * 1.4), thick = pow(waterViscosity(P.skinWater) / waterViscosity(26), 0.2);
+  f.addScaledVector(vr, -(0.5 * rho * lerp(0.062, 0.034, along) * speed + 9 * thick) * part); P.w.multiplyScalar(exp(-6 * h * sub));
+  // going in, the body has to set the water round it moving: that is the slap
+  const double was = carriedWater; carriedWater = FAULT == Fault::NoAddedMass ? 0 : 0.5 * rho * BODY_VOL * sub;
+    if (carriedWater > was) { const double slap = -(carriedWater - was) / (MASS + carriedWater); P.v.addScaledVector(vr, slap); still.addScaledVector(vr, slap); }
 }
 void step(double h) {
   AUDIT.steps++; if (P.x.distanceTo(P.lastEnd) > 1e-6) { AUDIT.teleports++; ev("audit_teleport"); }
@@ -547,7 +696,7 @@ void step(double h) {
   for (int k = 0; k < 3; k++) { auto& cl = COLL[k]; toWorld(cl.o, cw); waterAt(cw, wi[k]); if (wi[k].y > -1e8) wi[k].y += rippleAt(cw.x, cw.z);
     cl.sub = clamp((wi[k].y - (cw.y - cl.r)) / (2 * cl.r), 0, 1);
     cl.wy = wi[k].y; sub += cl.sub * cl.vol; }
-  toWorld(COLL[0].o, cw); P.headDepth = wi[0].y - (cw.y + 0.04); P.inWater = sub > 0.3; P.waterKind = wi[1].kind; const V cur = wi[1].cur;
+  toWorld(COLL[0].o, cw); P.headDepth = wi[0].y - (cw.y + 0.04); P.inWater = sub > 0.3; P.waterKind = wi[1].kind;
   if (INP.jump && P.mode == Mode::Air && P.coyote <= 0 && n == 0) P.jumpBuf = 0.12;
   if (P.mountSeg) { if (INP.release) P.mountSeg = nullptr; } else if (INP.jump || (P.jumpBuf > 0 && P.mode == Mode::Ground)) { if (!startMount()) jumpPhase(n); n = nGrips(); }
   // What kind of hold is this?  climb: braced on something rigid, or wrapped round a rope;  swing: a pendulum about one pivot;  suspend: slung under spread holds
@@ -558,7 +707,8 @@ void step(double h) {
   }
   Mode hold = Mode::Air;
   if (n > 0) {
-    if (wall > 0 && n >= 2) hold = Mode::Climb; else if (vineH > 0 && vineF > 0) { hold = Mode::Climb; climbSeg = ropeVine; } else if (hands > 0 && feet > 0) hold = Mode::Suspend;
+    if (wall > 0 && n >= 2) { hold = Mode::Climb; if (climbSeg) climbSeg = climbedWood(); } else if (vineH > 0 && vineF > 0) { hold = Mode::Climb; climbSeg = ropeVine;
+      } else if (hands > 0 && feet > 0) hold = Mode::Suspend;
     else {
       V ap[4]; int k = 0; for (int i = 0; i < 4; i++) if (P.grips[i]) { limbRoot(i, root); anchorOf(*P.grips[i], root, ap[k++]); }
       double spread = 0; for (int x = 0; x < k; x++) for (int y = x + 1; y < k; y++) spread = std::max(spread, ap[x].distanceTo(ap[y]));
@@ -573,7 +723,7 @@ void step(double h) {
   if (P.mountSeg) P.mode = Mode::Mount; else if (n > 0) P.mode = hold;
     else if (P.inWater && !(gp.n.y > 0.6 && above < 0.62 && P.headDepth < -0.05 && P.slipT <= 0)) P.mode = Mode::Swim;
   else if (P.slipT > 0 || P.downT > 0) P.mode = Mode::Down; else P.mode = canStand ? Mode::Ground : Mode::Air;
-  P.hands = hands; P.feet = feet;
+  P.hands = hands; P.feet = feet; if (P.mode != Mode::Climb) P.clingOn = nullptr;
   if (P.mode == Mode::Air && (P.lastMode == Mode::Swing || P.lastMode == Mode::Suspend || P.lastMode == Mode::Climb)) P.tumbling = V{0, 1, 0}.applyQuaternion(P.q).y < 0.35;
     else if (P.mode != Mode::Air) P.tumbling = false;
   if (P.mode != P.lastMode) { if (P.mode == Mode::Swing || P.mode == Mode::Suspend || P.mode == Mode::Climb) ev("hold", modeName(P.mode)); P.lastMode = P.mode; }
@@ -581,14 +731,13 @@ void step(double h) {
     const double mag = std::min(1.0, hypot(INP.lx, INP.ly));
   // forces
   f.set(0, -G * MASS * (FAULT == Fault::Gravity ? 0.5 : 1), 0);
-  if (sub > 0) {   // buoyancy + drag relative to the local current
-    for (auto& cl : COLL) if (cl.sub > 0) { toWorld(cl.o, cw); applyForceAt({0, 1000 * G * BODY_VOL * cl.vol * cl.sub * 1.04, 0}, cw, h); }
-    const double deep = clamp((P.headDepth - 0.4) / 1.6, 0, 1); vr.copy(P.v).sub(cur.clone().multiplyScalar(1 - 0.65 * deep));
-    f.addScaledVector(vr, -(0.5 * 1000 * 0.035 * vr.length() + 9) * std::min(1.0, sub * 1.4)); P.w.multiplyScalar(exp(-6 * h * sub));
-  // drag against moving air; twigs break a fall
-  } else { const V rel = air.clone().sub(P.v); f.addScaledVector(rel, 0.08 * rel.length()); if (inLeaves && P.mode == Mode::Air) f.addScaledVector(P.v, -0.9 * P.v.length()); }
+  V still = P.v; if (sub > 0) { waterForces(h, sub, wi, f, still);   /* still: before any force of this step, lift and weight alike, since all of them move the same mass */
+  // drag against moving air, by how heavy the air is; twigs break a fall
+  } else { carriedWater = 0; const V rel = air.clone().sub(P.v); f.addScaledVector(rel, 0.5 * P.airRho * 0.133 * rel.length());
+    if (inLeaves && P.mode == Mode::Air) f.addScaledVector(P.v, -0.9 * P.v.length()); }
   // how far the neck is bent back: fully when the body is level (walking, jumping, swimming), not at all when it hangs or climbs upright
   const bool level = P.mode != Mode::Swing && P.mode != Mode::Suspend && P.mode != Mode::Climb;
+  P.low += ((P.crouched && P.mode == Mode::Ground ? 1 : 0) - P.low) * std::min(1.0, h * 9); if (P.low < 1e-4) P.low = 0; turnChest(h);
   P.quad += ((level ? 1 : 0) - P.quad) * std::min(1.0, h * 5); if (P.mode != Mode::Ground) P.rear += (0 - P.rear) * std::min(1.0, h * 5);
   switch (P.mode) {
     case Mode::Ground: forceGround(h, mag, above, gp, f); break;
@@ -610,7 +759,8 @@ void step(double h) {
       if (P.downT < 0.5 && P.slipT <= 0) { standUp(facingDir().addScaledVector(up, 0.2).normalize(), up, 60, 14, h, 0.6); f.y += MASS * G * 0.9 * (0.5 - P.downT) * 2; }
   }
   // integrate, then solve constraints and derive velocities
-  P.v.addScaledVector(f, h * INV_M); if (P.v.length() > 30) P.v.setLength(30); P.x.addScaledVector(P.v, h); vdt += P.v.length() * h; rotateBy(P.w.clone().multiplyScalar(h));
+  P.v.addScaledVector(f, h * INV_M); if (carriedWater > 0) { const double heavy = MASS / (MASS + carriedWater); P.v.sub(still).multiplyScalar(heavy).add(still); }
+  if (P.v.length() > 30) P.v.setLength(30); P.x.addScaledVector(P.v, h); vdt += P.v.length() * h; rotateBy(P.w.clone().multiplyScalar(h));
   constrainLimbs(h); collide(h);
   P.v.subVectors(P.x, P.xp).divideScalar(h);
   { Q i = P.qp; i.invert(); Q a = P.q; a.multiply(i); if (a.w < 0) a.set(-a.x, -a.y, -a.z, -a.w); P.w.set(a.x, a.y, a.z).multiplyScalar(2 / h); double wl = P.w.length();
@@ -677,22 +827,30 @@ static V headMotion(double dt) {
     if (lag.length() > 0.035) lag.setLength(0.035);
   static double stride = 0; const double sp = P.mode == Mode::Ground ? hypot(P.v.x, P.v.z) : 0;
     stride += (smooth(0.4, 3, sp) * (0.011 + 0.010 * smooth(3.5, 7, sp)) - stride) * std::min(1.0, dt * 8);
-  return lag.clone().add({0, sin(P.phase * 2) * stride, 0}).addScaledVector(camR, cos(P.phase) * stride * 0.45);
+  return lag.clone().add({0, sin(P.phase * 2) * stride * (1 - 0.6 * P.low), 0}).addScaledVector(camR, cos(P.phase) * stride * 0.45);
 }
 void updateCamera(double dt) {
   P.landDip *= exp(-dt * 6); V cp, n, q; toWorld(COLL[0].o, cp); cp.addScaledVector(camF, 0.05).addScaledVector(camU, 0.03);
   cp.add(headMotion(dt)); cp.y -= P.landDip;
+  // Each thing that moves the eye may move it into another, so they take turns until it is clear of all of them.
+  // The near plane of the view is 0.071 m away at its corners: any closer to a surface than that and the view cuts a hole in it.
+  const bool holes = FAULT == Fault::SeeThrough; const double m = 0.075, corner = 0.071; double pen = 0; static std::vector<Boulder*> bl; boulderNear(cp, 0.5, bl);
+  for (int pass = 0; pass < (holes ? 1 : 4); pass++) {
   // nor inside its own chest, belly or hips
   if (FAULT != Fault::EyeInside) for (const auto& [o, r] : {std::pair<V, double>{{0, 0.2, 0}, 0.2}, {{0, 0.02, -0.01}, 0.19}, {{0, -0.18, 0.01}, 0.18}}) {
     V c; toWorld(o, c); V d = cp.clone().sub(c); const double l = d.length(); if (l < r && l > 1e-6) cp.addScaledVector(d, (r - l) / l); }
-  const double m = 0.075; double pen = 0; static std::vector<Boulder*> bl; boulderNear(cp, 0.3, bl);   // the eye never goes inside rock, ground or wood
-  for (Boulder* b : bl) { double sd = boulderSD(*b, cp, n); pen = std::max(pen, -sd); if (sd < m) cp.addScaledVector(n, m - sd); }
-  double sdt = airSD(cp, n); pen = std::max(pen, -sdt); if (sdt < m) cp.addScaledVector(n, m - sdt);
+  // the eye never goes inside rock, ground or wood
+  for (Boulder* b : bl) { double sd = boulderSD(*b, cp, n); if (!pass) pen = std::max(pen, -sd); if (sd < m) cp.addScaledVector(n, m - sd); }
+  double sdt = airSD(cp, n); if (!pass) pen = std::max(pen, -sdt); if (sdt < m) cp.addScaledVector(n, m - sdt);
   for (Seg* s : query(cp, 1.5)) {
-    if (s->kind == K::Vine) continue; double t = segT(cp, s); segPt(s, t, q); n.subVectors(cp, q); double d = n.length(), md = s->r + m;
-    pen = std::max(pen, s->r * (1 - 0.28 * t * (s->kind == K::Trunk || s->kind == K::Branch || s->kind == K::Post)) - d);
-      if (d < md && d > 1e-5) cp.addScaledVector(n.divideScalar(d), md - d);
-  }
+    if (s->kind == K::Vine) continue; double t = segT(cp, s); (holes ? segPt(s, t, q) : woodMid(s, t, q)); n.subVectors(cp, q); double d = n.length(), md = s->r + m;
+    if (!pass) pen = std::max(pen, s->r * (1 - 0.28 * t * (s->kind == K::Trunk || s->kind == K::Branch || s->kind == K::Post)) - d);
+      if (!holes) md = std::max({woodR(s, t, cp), woodR(s, t, cp, 0.12), woodR(s, t, cp, -0.12)}) + corner + 0.012;
+        if (d < md && d > 1e-5) cp.addScaledVector(n.divideScalar(d), md - d);
+  } }
+  P.eyeNear = 9; for (Seg* s : query(cp, 1.5)) if (s->kind != K::Vine) { const double t = segT(cp, s); woodMid(s, t, q);
+    P.eyeNear = std::min(P.eyeNear, cp.distanceTo(q) - woodR(s, t, cp)); }
+  P.eyeNearMin = std::min(P.eyeNearMin, P.eyeNear);
   P.eyePen = pen; P.eyePenMax = std::max(P.eyePenMax, pen); camPos = cp; camQ = P.gaze; head = cp;
   smSpeed += (P.v.length() - smSpeed) * std::min(1.0, dt * 3);
   // The monkey's own field of view, never a setting: as wide across as the part both eyes see. The screen shows it flat, so height follows from its shape.

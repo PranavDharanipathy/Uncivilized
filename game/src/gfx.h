@@ -61,7 +61,10 @@ struct Mat {
   Mat* carve(Relief r, double tiles, double deep, bool uv = false) { relief = r; perMetre = tiles; depth = deep; byUv = uv; return this; }   // uv: round a stem
 };
 struct Inst { float m[12]; float c[4]; float aux[4]; };
+struct PoolSlot { int first = -1, n = 0; PoolSlot() = default; ~PoolSlot(); PoolSlot(const PoolSlot&) {}   // a set's place in the photographic level's pool (photo.inl)
+  PoolSlot& operator=(PoolSlot o) { std::swap(first, o.first); std::swap(n, o.n); return *this; } };
 struct InstSet {
+  PoolSlot slot;
   std::vector<Inst> d; int count = -1; bool dirty = true, dynamic = false, lean = false;   /* lean: nothing reads d again once it is on the card */ ComPtr<ID3D11Buffer> buf;
     size_t cap = 0; struct Cell { int first, n; V c; double r; };
     std::vector<Cell> cells;
@@ -72,8 +75,11 @@ struct InstSet {
 };
 struct Node {
   V pos, scale{1, 1, 1}; Q q; std::vector<Node*> kids; Geo *geo = nullptr, *farGeo = nullptr, *vastGeo = nullptr; double lodDist = 0, vastDist = 1e9, farDist = 1e9, reach = 0;
+  // morph: its shapes slide into one another instead of being swapped (see "Detail that does not pop" in docs/architecture.md). morphEnd: where the coarsest shape has
+  // finished sliding onto whatever replaces it. win: for a single shape, {no nearer than, no farther than, slides from, slides until}.
+  bool morph = false; double morphEnd = 1e9, win[4] = {0, 0, 0, 0};
     /* for culling, if known */ Mat* mat = nullptr; InstSet* inst = nullptr; bool visible = true, cast = false, receive = false, shadowOnly = false; int order = 0, minQuality = 0;
-      M4 world;
+      M4 world; float was[12]; long wasAt = -9;   /* where the photographic level last drew it, and in which frame */
   Node() {} Node(Geo* g, Mat* m, bool castS = false, bool recvS = false) : geo(g), mat(m), cast(castS), receive(recvS) {}
   Node* add(Node* n) { kids.push_back(n); return n; } void remove(Node* n) { kids.erase(std::remove(kids.begin(), kids.end(), n), kids.end()); }
   Node* at(double x, double y, double z) { pos.set(x, y, z); return this; } Node* rot(double x, double y, double z) { q.setXYZ(x, y, z); return this; }
@@ -92,31 +98,42 @@ struct FrameParams {
     double moonVis = 0, skyTime = 0, turbidity = 3.2, cover = 0.45; Color skySunCol, skyAmb, wSun, wSky, wHor; double wLight = 1; double under = 0;
   V pushAt{0, -1e4, 0}; double pushR = 0;                    // a body that foliage gives way to
   double ripX = 0, ripZ = 0, ripSize = 16, seaState = 1;      // the patch of simulated ripples, and how rough the sea is
-  Color sigma{0.3, 0.05, 0.03}; double waterY = -1e4;          // how fast the water near the camera swallows each colour, and its surface
-  V wind; double wet = 0, snow = 0, yearCos = 0, rain = 0, cloudBase = 900, cloudX = 0, cloudZ = 0, storm = 0, moonBright = 0; V moonUp{0, 1, 0}; float stars = 0;
+  Color sigma{0.3, 0.05, 0.03}, murk{0.02, 0.16, 0.18}; double waterY = -1e4;          // how fast the water near the camera swallows each colour, and its surface
+  double pond[4]{}, flow[4]{};   // rain standing on, and running off, clay, loam, sand and forest floor: 0..1 each
+  const float* water = nullptr; int waterN = 0;               // the waves (water.cpp)
+  double mist = 0, mistBase = 0, mistTop = 4;                 // how thick the mist lies (1/m), from what height, and how fast it thins upward (m)
+  V wind, blown; /* how far the air has travelled so far */ double wet = 0, snow = 0, yearCos = 0, rain = 0, cloudBase = 900, cloudX = 0, cloudZ = 0, storm = 0, moonBright = 0;
+    V moonUp{0, 1, 0}; float stars = 0;
   struct Lamp { V p; Color c; double r; }; std::vector<Lamp> lamps;
   struct Hollow { V p; double depth, r; int from; }; std::vector<Hollow> hollows;   // the cave around the camera: daylight fades along it
 };
 extern FrameParams FP;
 
 // ---------------------------------------------------------------- device
-struct GfxCfg { int quality = 2; bool vsync = true; };   // 0 low, 1 high, 2 ultra
+struct GfxCfg { int quality = 2; bool vsync = true; };   // 0 low, 1 high, 2 ultra, 3 photographic
 void gfxInit(HWND hwnd, int w, int h, int quality);
-void gfxQuality(int quality);
+void gfxQuality(int quality); void gfxKeep(Tex* t);   // gfxKeep: put it on the card now and free the copy in main memory
 void gfxResize(int w, int h);
+std::string gfxLight();   // the level in force and, on the photographic one, the light it worked out (for the tests)
+int gfxSettle(); int gfxLevel();   // how many frames a still picture takes to finish; the level really in force (3 falls back to 2 where it cannot run)
 void gfxRenderScale(double s);
 void gfxScene(bool wantBlur);                 // draw the world into the back buffer
-void gfxRipples(const std::vector<float>& h, int n);   // heights of the ripple patch
-void gfxReliefs(const std::vector<std::vector<uint8_t>>& layers, int size); void buildReliefs();
+void gfxLull(const float* h, int n);      // a square that repeats every 240 m: how much of the wind reaches the water
+void gfxRipples(const float* h, int n);   // the ripple patch: height and foam of each cell
+void gfxSoilMap(const std::vector<uint8_t>& px, int n, double x0, double z0, double size);   // the soil of the whole land: square-rooted colour, and which way it leans
+void gfxReliefs(const std::vector<std::vector<uint8_t>>& layers, int size); void buildReliefs(); double barkHeight(int kind, double u, double v);
 void gfxFlex(const std::vector<float>& all, std::vector<std::pair<int, int>>& changed);   // where bending branches are: 8 floats a slot, and which slots changed
 ID2D1DeviceContext* gfxBeginUI(); void gfxEndUI();
 ID2D1Bitmap1* gfxBlur();
+void gfxPace();   // after a frame that is drawn but not shown: waits while more than two are still with the card
+extern int gfxMostWaiting;
 bool gfxPresent(bool vsync);
 std::vector<uint8_t> gfxReadback(int& w, int& h);
 void gfxWaste();                // fault: holds 64 MB on the card for nothing
+std::string gfxPasses();       // milliseconds on the card, triangles and draw calls of every pass, as JSON; the first time it is asked it starts counting
 std::string gfxHeld();         // megabytes held on the card by purpose, as JSON
 double gfxVideoMemoryMB();   // what this process holds on the graphics card right now, as Windows counts it
-struct GfxCount { int draws = 0; double tris = 0; }; extern GfxCount gfxCount;   // what the last frame drew
+struct GfxCount { int draws = 0; double tris = 0; }; extern GfxCount gfxCount; extern bool gfxFinest, gfxMorph;   // what the last frame drew
 extern std::map<const Geo*, double> gfxTris; extern int gfxW, gfxH; extern double gfxDpr; extern std::string gfxAdapter;
 ID2D1Factory1* d2dFactory(); IDWriteFactory5* dwFactory(); IWICImagingFactory* wicFactory();
 extern Tex* texArt;

@@ -124,7 +124,7 @@ void loadSettings() {
   B("comfort", S.comfort); B("ghost", S.ghost); B("haptics", S.haptics); B("inv", S.inv); B("assist", S.assist); B("help", S.help); B("vsync", S.vsync);
     B("inFullscreen", S.fullscreen);
   N("sens", S.sens, 0.3, 2.5); N("stab", S.stab, 0, 0.98); N("vol", S.vol, 0, 1);
-  E("gripMode", S.gripMode, {"hold", "toggle"}); E("readout", S.readout, {"full", "compact", "off"}); E("quality", S.quality, {"ultra", "high", "low"});
+  E("gripMode", S.gripMode, {"hold", "toggle"}); E("readout", S.readout, {"full", "compact", "off"}); E("quality", S.quality, {"photo", "ultra", "high", "low"});
     E("freeTime", S.freeTime, {"cycle", "day", "sunset", "night"});
   double d = S.dayLen; N("dayLen", d, 10, 40); S.dayLen = d < 15 ? 10 : d < 30 ? 20 : 40;
 }
@@ -158,7 +158,12 @@ void logf(const char* fmt, ...) {
 Fault FAULT = Fault::None;
 static const char* FAULT_NAMES[] = {"", "gravity", "no_rise", "no_pump", "no_drain", "no_break", "free_win", "warp", "flip",
   "look_drift", "climb_tilt", "no_mount", "stiff_vine", "no_drag", "no_canopy", "no_shelter", "steel_trees", "no_fall_harm", "full_moon", "no_drift", "no_hide", "no_heal",
-    "no_catch", "no_bar", "air_right", "no_brush", "eye_inside", "no_ripple", "waste_memory", "waste_card", "waste_time"};
+    "no_catch", "no_bar", "air_right", "no_brush", "eye_inside", "no_ripple", "waste_memory", "waste_card", "waste_time",
+    "spiral", "slick_bark", "see_through", "ghost_limbs", "no_crouch", "stiff_torso", "even_grass", "still_vines", "bare_start", "clock_wind", "shadow_hops", "keep_land",
+    "no_pace",
+    "no_photo", "hard_shadows", "no_motion", "no_history", "black_sea", "flat_sea", "dark_seam", "blue_hills", "leaf_specks", "cut_rings",
+    "flat_day", "no_lapse", "no_breeze", "no_gusts", "thin_air", "fast_waves", "stale_waves", "flat_rivers", "leaky_water", "no_added_mass", "flat_float", "warm_water",
+    "any_bird", "floating_feet", "open_wings", "slow_beat", "any_bug", "floating_bugs", "slow_bugs", "same_wings"};
 bool setFault(const std::string& name) {
   for (int i = 1; i < (int)std::size(FAULT_NAMES); i++) if (name == FAULT_NAMES[i]) { FAULT = (Fault)i; return true; }
   return false;

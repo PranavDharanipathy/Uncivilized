@@ -27,7 +27,7 @@ struct Biquad {   // same coefficient formulas as a WebAudio BiquadFilterNode
 struct Voice { bool osc = true, filt = false, linF = false, linA = false; Wave w = Wave::Sine; const std::vector<float>* nz = nullptr;
   double f = 440, f2 = 0, d = 0.1, g = 0.1, atk = 0.012, ff = 0, ff2 = 0, q = 1, gl = 1, gr = 1; Filt ft = Filt::Low; double t = 0, ph = 0; size_t pos = 0; Biquad bq;
   double lp = 1, lz = 0; };
-static std::mutex mx; static std::vector<Voice> voices, incoming; static std::atomic<bool> stopFlag{false}, ready{false}; static std::thread th;
+static std::mutex mx; static std::vector<Voice> voices, incoming; static std::atomic<bool> stopFlag{false}, ready{false}, deaf{true}; static std::thread th;
   static std::atomic<float> volT{0.7f}, muteT{1};
 struct Loop { const std::vector<float>* buf; Biquad bq; Filt t; std::atomic<float> f, gT, tau; double q, g = 0, fc = 0; size_t pos = 0; bool am = false; };
 static Loop amb, wind, rainL, water, cic, leafL, surfL, leafRain, caveL; static std::atomic<float> lpT{20000}, echoT{0};
@@ -90,14 +90,19 @@ static void audioThread() {
 }
 static void loopInit(Loop& l, const std::vector<float>& b, Filt t, float f, float g, double q, float tau, bool am = false) { l.buf = &b; l.t = t; l.f = f; l.fc = f; l.gT = g;
   l.q = q; l.tau = tau; l.am = am; }
-void Audio::init() {
-  if (th.joinable()) return; const int len = (int)SR * 2; double b = 0; for (int i = 0; i < len; i++) { b = (b + 0.02 * (rnd() * 2 - 1)) / 1.02; brown.push_back((float)(b * 3.5));
-    } for (int i = 0; i < len; i++) white.push_back((float)(rnd() * 2 - 1));
+// The noise has its own dice, so that a game that is listened to rolls exactly the same numbers as one that is not.
+static void prepare() {
+  if (!brown.empty()) return; uint64_t s = 0x9E3779B97F4A7C15ull; auto dice = [&] { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (double)(s >> 11) / 9007199254740992.0; };
+  const int len = (int)SR * 2; double b = 0; for (int i = 0; i < len; i++) { b = (b + 0.02 * (dice() * 2 - 1)) / 1.02; brown.push_back((float)(b * 3.5));
+    } for (int i = 0; i < len; i++) white.push_back((float)(dice() * 2 - 1));
   loopInit(amb, brown, Filt::Low, 420, 0.06f, 1, 1); loopInit(wind, brown, Filt::Band, 900, 0, 1, 0.1f); loopInit(rainL, white, Filt::High, 2500, 0, 1, 0.5f);
     loopInit(water, brown, Filt::Band, 500, 0, 1, 0.4f); loopInit(cic, white, Filt::Band, 5200, 0, 9, 0.8f, true); loopInit(leafL, white, Filt::Band, 3400, 0, 0.7, 0.25f);
     loopInit(surfL, brown, Filt::Low, 700, 0, 1, 0.7f);
-  loopInit(leafRain, white, Filt::Band, 4200, 0, 0.8, 0.6f); loopInit(caveL, brown, Filt::Low, 140, 0, 1, 1.0f); th = std::thread(audioThread);
+  loopInit(leafRain, white, Filt::Band, 4200, 0, 0.8, 0.6f); loopInit(caveL, brown, Filt::Low, 140, 0, 1, 1.0f); deaf = false;
 }
+void Audio::init() { if (th.joinable()) return; prepare(); th = std::thread(audioThread); }
+void Audio::offline() { prepare(); }
+void Audio::render(int n, std::vector<float>& out) { if (deaf || th.joinable()) return; const size_t at = out.size(); out.resize(at + (size_t)n * 2); mix(out.data() + at, n); }
 void Audio::shutdown() { stopFlag = true; if (th.joinable()) th.join(); }
 void Audio::volume(double v) { volT = (float)v; }
 void Audio::mute(bool m) { muteT = m ? 0.f : 1.f; }
@@ -115,7 +120,7 @@ Audio& Audio::at(const V& p, double g) {
 }
 static void play(Voice v, double delay, double pan) { v.g *= now.gain; if (v.g < 0.0004) return; pan = clamp(pan + now.pan, -1, 1); v.lp = now.lp; v.t = -delay - now.delay;
   if (pan != 0) { double a = (clamp(pan, -1, 1) + 1) / 2 * PI / 2; v.gl = cos(a); v.gr = sin(a); } if (!v.osc) v.pos = (size_t)(rnd() * 0.75 * v.nz->size());
-  std::lock_guard<std::mutex> l(mx); if (th.joinable() && incoming.size() < 400) incoming.push_back(v); }
+  std::lock_guard<std::mutex> l(mx); if (!deaf && incoming.size() < 400) incoming.push_back(v); }
 static void tone(double f, double d, Wave w, double g, double f2 = 0, double delay = 0, double pan = 0) { Voice v; v.f = f; v.d = d; v.w = w; v.g = std::max(g, 0.0002); v.f2 = f2;
   play(v, delay, pan); }
 static void burst(double d, double f, double g, Filt t = Filt::Low, bool wh = false) { Voice v; v.osc = false; v.filt = true; v.nz = wh ? &white : &brown; v.d = d; v.ff = f;

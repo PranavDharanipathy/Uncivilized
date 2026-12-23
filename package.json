@@ -14,6 +14,10 @@
     "research": "node tools/verify/research.ts",
     "approve": "node tools/verify/lock.ts approve",
     "analyze": "node tools/analyze.ts",
-    "budget": "node tools/budget.ts"
+    "budget": "node tools/budget.ts",
+    "toolcost": "node tools/toolcost.ts",
+    "human": "node tools/human.ts",
+    "hear": "node tools/hear.ts",
+    "alive": "node tools/alive.ts"
   }
 }

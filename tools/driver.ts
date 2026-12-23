@@ -16,7 +16,8 @@ export interface State {
   scroll?: number; scrollMax?: number; thumb?: number[]; list?: [number, number]; controls?: Record<string, Control>;   // settings screen only
   t: number; screen: string; focus: string; mode: string; state: string; missionTime: number; objective: string; step: number;
   objPos?: Vec; nearFood?: Vec; pos: Vec; body: Vec; vel: Vec; camF: Vec; yaw: number; pitch: number; roll: number; upY: number; fov: number;
-  move: string; onBranch: boolean; onLeaves: boolean; hidden: number; shore: Vec; mainland: Vec; nearBug?: Vec; nearBush?: Vec; inWater: boolean; headDepth: number;
+  move: string; onBranch: boolean; crouched: boolean; low: number;
+  onLeaves: boolean; hidden: number; shore: Vec; mainland: Vec; nearBug?: Vec; nearBush?: Vec; inWater: boolean; headDepth: number;
     stamina: number; oxygen: number;
   vineStretch: number; canMount: boolean; tree?: Vec; swingAmp: number; pivot: Vec; grips: (string | null)[]; gripT: number[]; reach: boolean[]; held: (string | null)[];
     itemReach: (string | null)[];
@@ -26,7 +27,9 @@ export interface State {
   fault: string; frames: number; keyEvents: number; mouseEvents: number; blocked: number; playerOnly: boolean; lab: string[];
   sounds: Record<string, number>; events: GameEvent[];
 }
-export interface Options { size?: string; seed?: number; fault?: string; log?: (command: string) => void; exe?: string }
+/** draw: draw every frame, as a measurement of the drawing needs. Without it the game draws only menus and the frames that are looked at; what it simulates is identical. */
+export interface Options { size?: string; seed?: number; fault?: string; log?: (command: string) => void;
+  exe?: string; draw?: boolean; quality?: 'low' | 'high' | 'ultra' | 'photo' }
 
 export const root = path.join(import.meta.dirname, '..');
 export const gameExe = path.join(root, 'dist', 'UncivilizedGame.exe');
@@ -45,9 +48,10 @@ export class Player {
   protected constructor(o: Options, playerOnly: boolean) {
     this.#dir = fs.mkdtempSync(path.join(os.tmpdir(), 'monkey-'));
     this.#log = o.log;
-    fs.writeFileSync(path.join(this.#dir, 'settings.cfg'), 'quality=low\n');   // a setting any player can choose; keeps bots fast
+    fs.writeFileSync(path.join(this.#dir, 'settings.cfg'), `quality=${o.quality ?? 'low'}\n`);   // a setting any player can choose; low keeps bots fast
     const args = ['--drive', '--size', o.size ?? '800x500', '--seed', String(o.seed ?? 1), '--data', this.#dir];
     if (playerOnly) args.push('--player');
+    if (!o.draw) args.push('--undrawn');
     const fault = o.fault ?? process.env.MONKEY_FAULT;
     if (fault) args.push('--fault', fault);
     this.#p = spawn(o.exe ?? gameExe, args);
@@ -108,10 +112,22 @@ export class Player {
     return cond(this.s);
   }
   async shot(file: string) { this.command(`shot ${path.resolve(file)}`); return this.reply(); }
+  // ---- what a person sees and hears of it. None of these changes the game (lab.test.ts: "drawing and listening change nothing").
+  /** draw every frame from now on, or stop */
+  draw(on: boolean | 2 | 3) {   // 2: every frame shows the world with nothing still loading; 3: and in full detail however far (for comparing)
+  this.command(`draw ${+on}`); }
+  /** the frame as it was last drawn, with no extra frame: a .png, or (any other name) width, height and RGB bytes shrunk `shrink` times */
+  async grab(file: string, shrink = 1) { this.command(`grab ${shrink} ${path.resolve(file)}`); return this.reply(); }
+  /** let the background work finish that real time would have finished by now */
+  catchup() { this.command('catchup'); }
+  listen() { this.command('hear start'); }
+  /** save what was heard since listen() as a .wav */
+  async heard(file: string): Promise<{ ok: boolean; seconds: number }> { this.command(`hear ${path.resolve(file)}`); return this.reply(); }
   async close() {
     this.command('quit');
     await new Promise(r => { this.#p.once('exit', r); setTimeout(() => { this.#p.kill(); r(0); }, 4000); });
-    fs.rmSync(this.#dir, { recursive: true, force: true });
+    // Windows lets go of a folder a moment after the program that used it has gone, and a game that had to be killed is not gone yet: try again for a while
+    for (let k = 0; ; k++) try { fs.rmSync(this.#dir, { recursive: true, force: true }); return; } catch (e) { if (k > 60) throw e; await new Promise(r => setTimeout(r, 150)); }
   }
 }
 

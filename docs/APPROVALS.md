@@ -61,3 +61,88 @@ Files: launcher/test.ps1
 The owner asked for a system that keeps the game light on processor, memory and video memory (2026-12-21). Added: two budget lab experiments and their ceilings (tools/verify/budget.json, new), tools/budget.ts and its npm script, three waste faults in sabotage.ts that each budget gate must catch. verify.ts now refuses a second full run and refuses to start while the game is open. Added and tightened only; nothing loosened. Made by the agent.
 
 Files: package.json, tools/budget.ts, tools/lab.test.ts, tools/verify/budget.json, tools/verify/sabotage.ts, tools/verify/verify.ts
+
+## 2026-12-21
+Owner's requests of 2026-12-21. (1) The launch command is uncivilized only: the window test no longer checks the retired monkey command (removed at the owner's request) and instead checks that installing removes its old launcher. (2) Added: the menus player test checks that pressing on empty space removes the highlight and that Tab moves it; the window test checks the same in the launcher. (3) Added tools/toolcost.ts and its npm script (a measurement, not a check), and research sources for the tooling note. Nothing else loosened. Made by the agent.
+
+Files: launcher/test.ps1, package.json, research/sources.json, tools/play.test.ts, tools/toolcost.ts
+
+## 2026-12-21
+Added (nothing loosened): tools to look at, play, watch and listen to the game as a person does (human.ts, alive.ts, hear.ts, pictures.ts; scripts human, alive, hear). driver.ts: the game is started undrawn unless draw:true, with draw/grab/catchup/listen/heard open to players because they cannot change the game. lab.test.ts: new test 'lab: drawing, looking and listening change nothing in the game'; the budget test, analyze.ts, keyart.ts and toolcost.ts open the game with draw:true because drawing is what they measure; budget failure message reworded. Agent approval; the owner approved the no-drawing test mode on 2026-12-21.
+
+Files: package.json, tools/alive.ts, tools/analyze.ts, tools/driver.ts, tools/hear.ts, tools/human.ts, tools/keyart.ts, tools/lab.test.ts, tools/pictures.ts, tools/toolcost.ts
+
+## 2026-12-21
+alive: lab glide, cam, warm-up, and a pop is not counted where the ideal picture jumps too (this lowers the count it reports; it is a measuring tool, not a gate); lab test: the drawn tour also switches sliding off (morph 0), which must change nothing in the game
+
+Files: tools/alive.ts, tools/lab.test.ts
+
+## 2026-12-21
+lab test: took the morph 0 line out again (the game rightly records it as a lab power, so the tour's records differed); the test is as it was before
+
+Files: tools/lab.test.ts
+
+## 2026-12-21
+driver: removing the game's temporary folder on close retries for up to 3 s (EPERM failed a lab test when the game was slow to quit after a full-detail tour); no check is changed
+
+Files: tools/driver.ts
+
+## 2026-12-21
+research note on real trees, lianas and banks: 57 sources added to sources.json
+
+Files: research/sources.json
+
+## 2026-12-21
+added a lab test: grass keeps to clearings and the ground under closed canopy is litter (tightening)
+
+Files: tools/lab.test.ts
+
+## 2026-12-22
+lab test added: a pond shelves into its water (ground rises gently through the waterline of mid-sized lowland lakes, no step); probe clime reports the kind of water. Adds a check, loosens none.
+
+Files: tools/lab.test.ts
+
+## 2026-12-22
+lab test added: loose dead leaves lie under closed canopy, none in the open or on a lake's mud band (new behaviour, a tightening)
+
+Files: tools/lab.test.ts
+
+## 2026-12-22
+85 new sources for the grass, soil and rain research note (research/2026-12-21-grass-soil-rain.md)
+
+Files: research/sources.json
+
+## 2026-12-22
+Two lab tests added (nothing loosened): rain stands and runs off by ground kind; each country and the island grow their own grasses and shade changes them. Both fail when the rule they test is undone.
+
+Files: tools/lab.test.ts
+
+## 2026-12-22
+Wrapped one over-long line in the grass lab test; no change to what it checks.
+
+Files: tools/lab.test.ts
+
+## 2026-12-22
+Ledger: six constants of the rain-and-soil water balance added (four intake rates as measured ranges with sources, heaviest rain and puddle storage as tuned). Nothing loosened.
+
+Files: physics/ledger.json
+
+## 2026-12-23
+By the agent, additions and tightenings only. New: tests and sabotage rows for climbing, forks, boulders, plank roots, friction, crouch, limbs, trees, vines, grass, birds, insects, air, heat, water, the Photographic level, the first picture, wind over a long game and creeping shadows; ledger entries and sources for them; driver, human and architecture entries for the new files. New first ceilings for the Photographic level (its heap ceiling is 142 because 138, never approved, left no margin over a measured 138.5). Tighter: soft-shadow limit 25% to 15%; wing-beat tests need at least 25 or 8 looks. Changed: the perched-bird test asks for two looks, because a perched bird now flicks its wings for 0.03 s.
+
+Files: physics/ledger.json, research/sources.json, tools/driver.ts, tools/human.ts, tools/lab.test.ts, tools/play.test.ts, tools/verify/architecture.json, tools/verify/budget.json, tools/verify/evidence.ts, tools/verify/sabotage.ts
+
+## 2026-12-23
+Leaf-speck and falling-leaf tests re-aimed after the trees were replaced (the leaf-speck limit tightened from 5% to 2%); the limbs test waits for its key presses; the crouch rule counts game frames, not samples; new test and sabotage row: country left behind is given back
+
+Files: tools/lab.test.ts, tools/verify/evidence.ts, tools/verify/sabotage.ts
+
+## 2026-12-23
+New test and sabotage row: frames that are drawn but not shown never pile up in front of the card (the cause of the Low memory check failing at random). No ceiling was raised
+
+Files: tools/lab.test.ts, tools/verify/sabotage.ts
+
+## 2026-12-23
+Line break only in the new test
+
+Files: tools/lab.test.ts

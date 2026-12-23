@@ -26,14 +26,16 @@
   "world.cpp": [
    "world.h",
    "climate.h",
-   "land.h"
+   "land.h",
+   "water.h"
   ],
   "geo.cpp": [
    "gfx.h"
   ],
   "gfx.cpp": [
    "gfx.h",
-   "shaders.gen.h"
+   "shaders.gen.h",
+   "photo.inl"
   ],
   "audio.cpp": [
    "audio.h"
@@ -43,7 +45,8 @@
    "audio.h",
    "game.h",
    "forest.h",
-   "land.h"
+   "land.h",
+   "heat.h"
   ],
   "items.cpp": [
    "game.h",
@@ -54,7 +57,9 @@
   "creatures.cpp": [
    "game.h",
    "audio.h",
-   "foliage.h"
+   "foliage.h",
+   "shapes.h",
+   "wild.h"
   ],
   "body.cpp": [
    "game.h",
@@ -63,7 +68,8 @@
   "scene.cpp": [
    "game.h",
    "foliage.h",
-   "wild.h"
+   "wild.h",
+   "water.h"
   ],
   "input.cpp": [
    "game.h",
@@ -73,7 +79,8 @@
    "game.h",
    "audio.h",
    "beasts.h",
-   "land.h"
+   "land.h",
+   "heat.h"
   ],
   "ui.cpp": [
    "game.h",
@@ -88,7 +95,10 @@
    "beasts.h",
    "forest.h",
    "land.h",
-   "wild.h"
+   "wild.h",
+   "heat.h",
+   "water.h",
+   "shapes.h"
   ],
   "foliage.h": [
    "gfx.h"
@@ -125,7 +135,8 @@
   ],
   "climate.cpp": [
    "climate.h",
-   "land.h"
+   "land.h",
+   "heat.h"
   ],
   "forest.cpp": [
    "forest.h",
@@ -151,7 +162,8 @@
    "audio.h",
    "climate.h",
    "foliage.h",
-   "land.h"
+   "land.h",
+   "shapes.h"
   ],
   "sky.cpp": [
    "game.h",
@@ -172,13 +184,49 @@
    "foliage.h",
    "game.h",
    "iso.h",
-   "land.h"
+   "land.h",
+   "water.h"
   ],
   "relief.cpp": [
    "gfx.h"
   ],
   "waves.cpp": [
+   "beasts.h",
+   "water.h"
+  ],
+  "heat.cpp": [
+   "heat.h",
+   "land.h"
+  ],
+  "heat.h": [
+   "climate.h"
+  ],
+  "splash.cpp": [
+   "audio.h",
+   "beasts.h",
+   "forest.h",
+   "heat.h",
+   "land.h",
+   "water.h"
+  ],
+  "water.cpp": [
+   "water.h",
+   "climate.h",
+   "heat.h",
+   "land.h"
+  ],
+  "water.h": [
+   "world.h",
    "beasts.h"
+  ],
+  "shapes.h": [
+   "gfx.h"
+  ],
+  "birds.cpp": [
+   "game.h",
+   "foliage.h",
+   "iso.h",
+   "shapes.h"
   ]
  },
  "systemOnlyIn": {

@@ -19,6 +19,7 @@ Two lab experiments ("... stays inside its memory, video-memory and processor bu
 game what it holds: video memory by purpose (`probe held`), memory and processor seconds (`probe resources`), and the processor time of its own code per tick (`probe cost`).
 Each figure must stay under its ceiling in `tools/verify/budget.json`. `npm run budget` shows them side by side; `-- --tighten` lowers the ceilings the game is now well
 under. A ceiling never goes up without the owner: that is loosening. Three faults (`waste_memory`, `waste_card`, `waste_time`) prove each gate fails when it should.
+A third experiment does the same for the photographic level at 1600x900 (`Photo` in the budget file); it has ceilings of its own.
 The ceilings were measured on one PC and one graphics card; the tally of what the game itself asked for is exact, the rest depends on the driver.
 
 ## Kinds of evidence
@@ -26,6 +27,13 @@ The ceilings were measured on one PC and one graphics card; the tally of what th
 - **Lab experiment** (`lab.test.ts`, names start with `lab: `): proves a mechanism. Teleports and clock changes are allowed, so it never proves playability.
 - **Parity**: proves the island matches the web version exactly. Five of the seven physics runs now differ on purpose (view, vines, climbing); `CHANGED` in `tools/parity.ts`
   says why. They are printed but can no longer fail, so the lab and player tests carry that weight.
+
+- **Looked at, played by turns, measured** (`npm run human`, `alive`, `hear`): what an agent can find out about looks, motion and sound. Not part of the
+  pipeline: nothing here can pass or fail, and the warning levels are chosen, not measured from nature. It is evidence only in the sense that a picture was opened
+  and described honestly. See the `play-like-a-human` skill.
+
+Tests play **without drawing**, which is most of why they are fast. That is honest only while drawing cannot change the game, so the lab stage proves it on every
+run: `lab: drawing, looking and listening change nothing in the game`. If that test fails, fix the game; do not turn drawing back on.
 
 ## Adding a player test
 1. Add `await play('<id>', ...)` to `play.test.ts`, using the helpers in `bots.ts`. Check the result of every `until`.

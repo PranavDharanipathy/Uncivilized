@@ -61,7 +61,7 @@ Item* makeItem(IT type, const V& p, double ripe) {
     case IT::Peel: own_(bananaColor(0.9), 0.7); g->add(new Node(A.peel, it->mat, true)); it->life = 180; break;
     case IT::Fish: g->add(new Node(A.fish, A.fishM, true)); break;
     case IT::Shell: for (int sd : {1, -1}) { Node* h = g->add(new Node(A.half, A.husk[2], true)); h->pos.x = sd * 0.1; if (sd < 0) h->rot(PI, 0, 0); } it->life = 240; break;
-    case IT::Stick: { static Geo* sg = own(stickShape()); static Mat* sm = nullptr; if (!sm) { sm = mat({0.27, 0.21, 0.15}, 0.95)->carve(Relief::Bark, 3, 0.006, true); }
+    case IT::Stick: { static Geo* sg = own(stickShape()); static Mat* sm = nullptr; if (!sm) { sm = mat({0.15, 0.115, 0.082}, 0.95)->carve(Relief::Bark, 3, 0.006, true); }
       Node* n = g->add(new Node(sg, sm, true, true)); const double L = 0.5 + rnd() * 0.9; n->scale.set(L, 1, 1); it->ripe = L; break; }
     default: break;   // see showKind
   }
@@ -112,8 +112,8 @@ static std::vector<std::pair<int, std::vector<Item*>>> strewn;   // which places
 void litterSticks() {
   auto spawn = [](double x, double z, Dice& d, std::vector<Item*>& out) { const double h = H(x, z); if (waterInfo(x, z).y > h - 0.1) return;
     Item* it = makeItem(IT::Stick, {x, h + 0.03, z}); it->q.setFromAxisAngle({0, 1, 0}, d() * TAU); it->rest = true; out.push_back(it); };
-  if (strewn.empty()) { Dice d(97); std::vector<Item*> isle; for (Seg* s : segs) if (s->kind == K::Trunk && !s->prev && d() < 0.45) for (int k = 0; k < 2; k++) {
-    const double a = d() * TAU, r = d.in(0.8, 3.5); spawn(s->a.x + cos(a) * r, s->a.z + sin(a) * r, d, isle); } strewn.push_back({-1, isle}); }
+  if (strewn.empty()) { Dice d(97); std::vector<Item*> isle; for (auto& t : isleTrees()) if (d() < 0.45) for (int k = 0; k < 2; k++) {
+    const double a = d() * TAU, r = d.in(0.8, 3.5); spawn(t.p.x + cos(a) * r, t.p.z + sin(a) * r, d, isle); } strewn.push_back({-1, isle}); }
   for (Chunk* c : NEARBY) { const int key = c->cx * 8192 + c->cz; bool have = false; for (auto& [k, v] : strewn) if (k == key) have = true; if (have || c->trees.empty()) continue;
     Dice d((uint32_t)key * 2654435761u ^ 77u); std::vector<Item*> v; for (auto& t : c->trees) if (d() < 0.5) { const double a = d() * TAU, r = d.in(1, 4); double h;
       if (plantable(t.p.x + cos(a) * r, t.p.z + sin(a) * r, h, 0.9)) spawn(t.p.x + cos(a) * r, t.p.z + sin(a) * r, d, v); } strewn.push_back({key, v}); }

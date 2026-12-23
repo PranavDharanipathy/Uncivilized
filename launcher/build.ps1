@@ -1,6 +1,6 @@
 # Compiles the launcher with the C# compiler from Visual Studio Build Tools against the .NET Framework that ships with Windows.
-param([Parameter(Mandatory)][string]$Roslyn)
-$ErrorActionPreference = 'Stop'; $root = Split-Path $PSScriptRoot; $dist = "$root\dist"; $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+param([Parameter(Mandatory)][string]$Roslyn, [string]$Dist)
+$ErrorActionPreference = 'Stop'; $root = Split-Path $PSScriptRoot; $dist = if ($Dist) { $Dist } else { "$root\dist" }; $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 Write-Host '== launcher (C#)'
 $refs = 'mscorlib.dll','System.dll','System.Core.dll','System.Xml.dll','System.Xaml.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\WindowsBase.dll',
   'WPF\UIAutomationTypes.dll' | ForEach-Object { "/r:$fx\$_" }

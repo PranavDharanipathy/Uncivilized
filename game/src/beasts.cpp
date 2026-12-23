@@ -81,10 +81,10 @@ static bool playerFair() { return SV.alive && SV.health > 0 && game.state == "pl
 static double noticed(const Creature& c, double dt) {   // how fast it becomes sure of you, per second: sight, sound and scent on the wind
   const BeastKind& k = c.K_(); V to = P.x.clone().sub(c.p); const double d = std::max(0.5, to.length()), speed = P.v.length(); to.divideScalar(d);
     const V face{cos(c.yaw), 0, -sin(c.yaw)}; const double view = 0.35 + 0.65 * smooth(-0.2, 0.6, face.dot(to));
-  const double dark = lerp(1, 0.45 + 0.5 * k.night, TOD.night), cover = 1 - 0.94 * P.hidden, still = 0.4 + 0.6 * smooth(0.1, 2.5, speed), snow = matAt(P.x.x,
+  const double dark = lerp(1, 0.45 + 0.5 * k.night, TOD.night), cover = (1 - 0.94 * P.hidden) * (1 - 0.3 * P.low), still = 0.4 + 0.6 * smooth(0.1, 2.5, speed), snow = matAt(P.x.x,
     P.x.z) == K::Snow ? 1.25 : 1; V w = windAt(c.p); const double scent = std::max(0.0, -w.dot(to)) * 0.05 * smooth(60, 10, d);
   return clamp((smooth(k.sight, k.sight * 0.35, d) * view * dark * cover * still * snow * 1.4 + smooth(12, 2,
-    d) * speed * 0.12 * (1 - 0.6 * P.hidden) + scent * (1 - 0.5 * P.hidden)) * (0.5 + 0.5 * k.night * TOD.night + 0.5 * (1 - k.night)), 0, 3) * dt;
+    d) * speed * 0.12 * (1 - 0.6 * P.hidden) * (1 - 0.5 * P.low) + scent * (1 - 0.5 * P.hidden)) * (0.5 + 0.5 * k.night * TOD.night + 0.5 * (1 - k.night)), 0, 3) * dt;
 }
 double threatNear(const V& p, double r) { double t = 0; for (auto& c : PRED) if (c.alive() && c.K_().bite > 0.3 && c.K_().way != BeastKind::Scavenger) {
   const double d = c.p.distanceTo(p); if (d < r) t = std::max(t,
@@ -145,16 +145,23 @@ static void climbTree(Creature& c, double dt) {
   const double grip = c.vit.use[2] * 0.5 + c.vit.use[3] * 0.5, speed = k.climb * grip * (1 - 0.35 * WX.soaked) / s->len; double want = c.at; Seg* next = nullptr; double nextAt = 0;
   if (s->bough < 0) {   // on the trunk
     const double here = trunkHeight(T, s, c.at); double aim = !same ? -1 : path.empty() ? trunkHeight(T, goal, pt) - 0.5 : T.boughs[path[0]].at * T.h;
-      if (same && !path.empty() && fabs(here - aim) < 0.2) { Bough const& b = T.boughs[path[0]]; if (!b.s->gone && strainAt(b.s, 0.5, k.mass * G * 1.5) < 0.9) { next = b.s;
-      nextAt = 0.03; } } want = c.at + (aim > here ? 1 : -1) * 2;
+      if (same && !path.empty() && fabs(here - aim) < 0.2) { const Bough& b = T.boughs[path[0]]; if (!b.gone && strainAt(b.links[0].s, 0.5, k.mass * G * 1.5) < 0.9) {
+      next = b.links[0].s; nextAt = 0.03; } } want = c.at + (aim > here ? 1 : -1) * 2;
     if (!same && here < 0.8) { c.on = nullptr; c.p.y = H(c.p.x, c.p.z); c.state = Mood::Roam; c.cool = 12; c.t = 4; return; } if (c.at > 0.995 && s->next && want > c.at) {
       next = s->next; nextAt = 0.01; } else if (c.at < 0.005 && s->prev && want < c.at) { next = s->prev; nextAt = 0.99; }
   } else {
-    size_t i = 0; while (i < path.size() && path[i] != s->bough) i++; if (!same || i >= path.size()) { want = -1; if (c.at < 0.02) { const Bough& b = T.boughs[s->bough];
-      if (b.parent >= 0) { next = T.boughs[b.parent].s; nextAt = b.at; } else for (Seg* q : T.trunk) if (trunkHeight(T, q, 1) >= b.at * T.h || !q->next) { next = q;
-      nextAt = clamp((b.at * T.h - trunkHeight(T, q, 0)) / (q->b.y - q->a.y), 0, 1); break; } } }
-    else if (i + 1 < path.size()) { const Bough& b = T.boughs[path[i + 1]]; want = b.at; if (fabs(c.at - b.at) < 0.06 && strainAt(b.s, 0.4, k.mass * G * 1.5) < 0.9) { next = b.s;
-      nextAt = 0.03; } } else want = pt;
+    // out along a limb, which is a chain of lengths: at is where on the whole limb it is, and to is where it wants to be
+    const Bough& me = T.boughs[s->bough]; if (me.gone || s->link >= (int)me.links.size()) { letGo(c, "broke"); return; } const Link& l = me.links[s->link];
+    const double at = lerp(l.u0, l.u1, c.at); double to = 0; size_t i = 0; while (i < path.size() && path[i] != s->bough) i++;
+    if (!same || i >= path.size()) { to = -1;
+      if (!s->link && c.at < 0.02) { if (me.parent >= 0 && !T.boughs[me.parent].gone && me.hostLink < (int)T.boughs[me.parent].links.size()) {
+      next = T.boughs[me.parent].links[me.hostLink].s; nextAt = me.hostT; } else for (Seg* q : T.trunk) if (trunkHeight(T, q, 1) >= me.at * T.h || !q->next) { next = q;
+      nextAt = clamp((me.at * T.h - trunkHeight(T, q, 0)) / (q->b.y - q->a.y), 0, 1); break; } } }
+    else if (i + 1 < path.size()) { const Bough& b = T.boughs[path[i + 1]]; to = b.at; if (fabs(at - to) < 0.06 && !b.gone && strainAt(b.links[0].s, 0.4, k.mass * G * 1.5) < 0.9) {
+      next = b.links[0].s; nextAt = 0.03; } } else if (goal->link < (int)me.links.size()) to = lerp(me.links[goal->link].u0, me.links[goal->link].u1, pt);
+    want = clamp((to - l.u0) / std::max(1e-6, l.u1 - l.u0), 0, 1);
+    if (!next && to > l.u1 && c.at > 0.995 && s->link + 1 < (int)me.links.size()) { next = me.links[s->link + 1].s; nextAt = 0.01; }
+      else if (!next && to < l.u0 && c.at < 0.005 && s->link > 0) { next = me.links[s->link - 1].s; nextAt = 0.99; }
     if (strainAt(s, std::max(c.at, std::min(1.0, c.at + 0.15)), k.mass * G * 1.5) > 0.95 && want > c.at) want = c.at;   // it can feel that the branch will not hold it
   }
   if (next) { c.on = s = next; c.at = nextAt; } else { const double step = clamp(want - c.at, -speed * dt, speed * dt); c.at = clamp(c.at + step, 0, 1);
@@ -231,7 +238,8 @@ static void hunt(Creature& c, double dt) {
 
 // ================================================================= grazers
 static void graze(Creature& c, double dt) {
-  const BeastKind& k = c.K_(); double danger = c.p.distanceTo(P.x) < 13 * (1 - 0.6 * P.hidden) * (0.5 + 0.2 * std::min(4.0, P.v.length())) ? 1 : 0; V from = P.x;
+  const BeastKind& k = c.K_(); double danger = c.p.distanceTo(P.x) < 13 * (1 - 0.6 * P.hidden) * (1 - 0.35 * P.low) * (0.5 + 0.2 * std::min(4.0, P.v.length())) ? 1 : 0;
+    V from = P.x;
     for (auto& o : PRED) if (o.K_().way == BeastKind::Cat && o.alive() && o.p.distanceTo(c.p) < 12) { danger = 1; from = o.p; }
   if (danger > 0 && c.state != Mood::Flee) { c.state = Mood::Flee; c.t = 5 + rnd() * 4; c.lastSeen = from; AU.beast(c.kind, Cry::Warn, c.p); } if (c.state == Mood::Flee) {
     V away = c.p.clone().sub(c.lastSeen); away.y = 0; away.normalize(); V to = c.p.clone().addScaledVector(away, 12), w;

@@ -12,5 +12,12 @@
   "heapMB": 149,
   "memoryMB": 922,
   "cpuMs": 1.74
+ },
+ "Photo": {
+  "cardHeldMB": 344,
+  "cardMB": 500,
+  "heapMB": 142,
+  "memoryMB": 964,
+  "cpuMs": 1.32
  }
 }

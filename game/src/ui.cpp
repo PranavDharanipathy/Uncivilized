@@ -215,7 +215,8 @@ static void hudHint(const CamPose& cp) {
   switch (P.mode) { case Mode::Mount: st = "PULLING UP"; break; case Mode::Climb: st += "CLIMBING"; break;
     case Mode::Swing: st += feetOnly ? "SWINGING BY FEET" : "SWINGING"; if (P.swingAmp > 0.12) { snprintf(b, 16, " %.0f°", P.swingAmp / D2R); st += b; } break;
     case Mode::Suspend: st += "SUSPENDED · " + std::to_string(n) + " LIMBS"; break;
-      case Mode::Ground: st = P.onLeaves ? "ON THE CANOPY" : P.onBranch ? "ON BRANCH" : P.hidden > 0.7 ? "HIDDEN" : "ON GROUND"; break;
+      case Mode::Ground: st = P.onLeaves ? "ON THE CANOPY" : P.onBranch ? "ON BRANCH" : P.hidden > 0.7 ? "HIDDEN" : "ON GROUND";
+        if (P.crouched) st = P.hidden > 0.7 ? "CROUCHED · HIDDEN" : "CROUCHED"; break;
     case Mode::Air: st = "AIRBORNE"; break; case Mode::Swim: st = P.headDepth > 0.15 ? "DIVING" : "SWIMMING"; break; default: st = P.slipT > 0 ? "SLIPPING" : "DOWN"; }
   const Font fs{Jakarta, 700, 10, 1.4}, fh{Jakarta, 600, 13}; const std::string h = hintText();
     const double sw = textW(st, fs) + 13, hw = richW(h, fh), w = sw + 8 + hw + 30, x = W / 2 - w / 2, y = H_ - 118 - 34; glass(box(x, y, w, 34));
@@ -390,7 +391,7 @@ static void drawSettings() {
   shade(); const double w = std::min(640.0, W * 0.94), iw = w - 50, top = 23 + 57 + 36, foot = 54 + 21 + 14, row = 48, list = SETDEFS.size() * row; double x;
     const double y0 = card(w, top + list + foot, x), vh = cardClip.bottom - cardClip.top, view = vh - top - foot;
   x += 25; header(x, y0 + 23, iw, "Settings", "Make it yours", "Changes apply straight away."); scrollMax = std::max(0.0, list - view);
-  if (wantReveal) { wantReveal = false; if (focusI < (int)SETDEFS.size()) { const double a = focusI * row; if (a < scrollTo) scrollTo = a;
+  if (wantReveal) { wantReveal = false; if (focusI >= 0 && focusI < (int)SETDEFS.size()) { const double a = focusI * row; if (a < scrollTo) scrollTo = a;
     if (a + row > scrollTo + view) scrollTo = a + row - view; } }
   scrollTo = clamp(scrollTo, 0, scrollMax); if (PT.drag == "scroll") scroll = scrollTo; else scroll += (scrollTo - scroll) * (1 - exp(-frameDt * 18));
     if (fabs(scroll - scrollTo) < 0.3) scroll = scrollTo;
@@ -416,10 +417,11 @@ static void drawHowto() {
   shade(); const double w = std::min(820.0, W * 0.94), iw = w - 50;
     static const std::vector<std::string> C1 = {"[(L-stick)] move · climb · swing", "[(R-stick)] look", "[(LB)][(RB)] left / right hand",
       "[(LT)][(RT)] left / right foot", "[(X)] grab with everything", "[(A)] leap / jump · [(B)] let go", "[(L3)] gallop · [(R3)] level head",
-      "[(Y)] use · eat · drink · smash", "[(D-pad ↓)] throw", "[(D-pad ←→)] head tilt", "Hand button while holding: drop", "[(Menu)] pause · [(View)] readout"},
+      "[(Y)] use · eat · drink · smash", "[(D-pad ↓)] throw · [(D-pad ↑)] crouch, stand", "[(D-pad ←→)] head tilt", "Hand button while holding: drop",
+        "[(Menu)] pause · [(View)] readout"},
     C2 = {"[[W A S D]] move", "[[Mouse]] or [[Arrows]] look", "[[Q]][[E]] or mouse buttons: hands", "[[Z]][[C]] feet", "[[F]] grab with everything",
         "[[Space]] leap · [[X]] let go", "[[Shift]] gallop · hand over hand", "[[R]] use · eat · drink · smash", "[[T]] throw · hand key: drop",
-        "[[ [ ]][[ ] ]] head tilt", "[[-]][[=]] field of view", "[[P]] / [[Esc]] pause · [[V]] readout"},
+        "[[ [ ]][[ ] ]] head tilt", "[[Ctrl]] crouch · again to stand", "[[P]] / [[Esc]] pause · [[V]] readout"},
     C3 = {"**Swing:** hold a direction and your hips pump it higher. Back brakes.", "**Catch:** leap, then keep a grab button held.",
         "**Along a branch:** [[Shift]] + direction.", "**Dive:** look down and swim. Hold [[Space]] to rise.",
         "**Coconuts:** crack them on rock or wood, or drop them from high up.", "**Sleep:** at night, hold [[R]] high up in a tree.",
@@ -480,7 +482,8 @@ void uiPointer(Ptr what, double x, double y) {
     PT.down = true; PT.moved = false; PT.press.clear();
     if (screenName == "settings" && scrollMax > 0 && inside(scrollTrack, x, y)) { if (inside(scrollThumb, x, y)) { PT.drag = "scroll"; PT.grab = y - scrollThumb.top;
       } else scrollTo = clamp(scrollTo + (y < scrollThumb.top ? -1 : 1) * (listClip.bottom - listClip.top) * 0.9, 0, scrollMax); return; }
-    const int i = itemAt(x, y); if (i < 0) return; focusI = i; PT.press = menuItems[i].id; const SetDef* d = defOf(PT.press); if (!d) return; const RF& c = controls[PT.press];
+    const int i = itemAt(x, y); if (i < 0) { focusI = -1; return; }   /* pressed on empty space: nothing stays highlighted */
+    focusI = i; PT.press = menuItems[i].id; const SetDef* d = defOf(PT.press); if (!d) return; const RF& c = controls[PT.press];
     if (d->kind == 'n' && x > c.left - 12 && x < c.right + 12) { PT.drag = PT.press; dragTo(x, y); } else if (d->kind == 'b' && inside(c, x, y)) { PT.drag = PT.press;
       PT.grab = x; PT.knob = settingIndex(*d); }
     return;
@@ -536,7 +539,8 @@ bool exportIcon(const std::wstring& path) {
 }
 static void begin(double t) { g = gfxBeginUI(); W = gfxW / gfxDpr; H_ = gfxH / gfxDpr; T = t; alphaMul = 1;
   if (!br) g->CreateSolidColorBrush(D2D1::ColorF(0xffffff), &br); g->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); }
-void uiInit() { loadFonts(); icHand = svgPath("M12 2a1.5 1.5 0 0 1 1.5 1.5V11h.5V4.5a1.5 1.5 0 0 1 3 0V12h.5V7.5a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1a7 7 0 0 1-6.3-4l-2.4-5a1.5 1.5 0 0 1 2.6-1.4L8 14V5.5a1.5 1.5 0 0 1 3 0V11h.5V3.5A1.5 1.5 0 0 1 12 2z"); icFoot = svgPath("M9 9c3 0 5 3 5 7s-1.6 6-4.5 6S5 20 5 16.5 6 9 9 9zm6.5-5a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2zM12 2.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zm6.6 4.4a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6zm1 3.6a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2zM8.2 3.6a1.9 1.9 0 1 1 0 3.8 1.9 1.9 0 0 1 0-3.8z"); }
+void uiInit() {
+  loadFonts(); icHand = svgPath("M12 2a1.5 1.5 0 0 1 1.5 1.5V11h.5V4.5a1.5 1.5 0 0 1 3 0V12h.5V7.5a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1a7 7 0 0 1-6.3-4l-2.4-5a1.5 1.5 0 0 1 2.6-1.4L8 14V5.5a1.5 1.5 0 0 1 3 0V11h.5V3.5A1.5 1.5 0 0 1 12 2z"); icFoot = svgPath("M9 9c3 0 5 3 5 7s-1.6 6-4.5 6S5 20 5 16.5 6 9 9 9zm6.5-5a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2zM12 2.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zm6.6 4.4a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6zm1 3.6a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2zM8.2 3.6a1.9 1.9 0 1 1 0 3.8 1.9 1.9 0 0 1 0-3.8z"); }
 void uiLoading(double t, double prog) {   // the opening: a monkey swings on its vine while the island grows
   begin(t); g->Clear(D2D1::ColorF(0x07100a)); radial(W / 2, H_ * 0.42, W * 0.55, H_ * 0.7, {{0, rgba(46, 92, 48, 0.55)}, {1, rgba(7, 16, 10, 0)}});
     const double a = sin(t * 2.1) * 0.42, L = H_ * 0.34, cx = W / 2, px = cx + sin(a) * L, py = cos(a) * L; for (int k = 0; k < 9; k++) {

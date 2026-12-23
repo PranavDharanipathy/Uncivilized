@@ -1,7 +1,7 @@
 // The visible monkey: torso, two-bone IK limbs with finger curl, tail, and the grab-target dots.
 #include "game.h"
 #include "iso.h"
-Node* bodyNode; double eyeInBody = 0; static Node *trunkN, *headN, *tailN[9], *itemDot; static Geo *cylT, *cylG, *sphG; static const V Yax{0, 1, 0}, up{0, 1, 0};
+Node* bodyNode; double eyeInBody = 0, limbOverlap = 0; static Node *trunkN, *headN, *tailN[9], *itemDot; static Geo *cylT, *cylG, *sphG; static const V Yax{0, 1, 0}, up{0, 1, 0};
 struct Hand { Node* g; Node *f[4], *j[4], *th; }; static struct { Node *upN, *lo, *dot; Hand hand; } LB[4];
 static Node* mk(Geo* g, Mat* m, Node* p) { return p->add(new Node(g, m, true)); }
 static Hand buildHand(bool foot, int side, Mat* skin) {
@@ -63,10 +63,41 @@ static void placeCyl(Node* m, const V& a, const V& b, double r) { V d; d.subVect
   m->pos = a.clone().add(b).multiplyScalar(0.5); m->q.setFromUnitVectors(Yax, d.divideScalar(L)); m->scale.set(r, L, r); }
 static void orient(Node* o, const V& yDir, const V& zHint) { V y = yDir, z = zHint, x; y.normalize(); z.addScaledVector(y, -zHint.dot(y)); if (z.lengthSq() < 1e-6) {
   z.set(1, 0, 0); z.cross(y); } z.normalize(); x.crossVectors(y, z); o->q.setBasis(x, y, z); }
+// The four drawn limbs, worked out together before any is drawn, so that none is drawn through another or through the chest: an elbow or a knee that would be in the
+// way swings round the line from shoulder to hand (which leaves both where they are), and a free hand moves aside.
+struct Bent { V root, el, wr, dir, palm, side; double len = 0, up = 0, lo = 0; bool free = true, off = false; };
+static Bent BENT[4]; static V bendWas[4];
+static void setElbow(Bent& b, const V& want) {   // the elbow lies on a circle round the middle of the line from shoulder to wrist
+  V mid = b.root.clone().add(b.wr).multiplyScalar(0.5); V ax = b.wr.clone().sub(b.root); const double d = ax.length(); if (d < 1e-5) return; ax.divideScalar(d);
+  V s = want.clone().sub(mid); s.addScaledVector(ax, -s.dot(ax)); if (s.lengthSq() < 1e-9) s = b.side; s.normalize(); b.side = s;
+  b.el = mid.addScaledVector(s, sqrt(std::max(0.0, b.len * b.len / 4 - d * d / 4)));
+}
+static double partLimbs(bool push) {   // returns the deepest overlap left
+  double worst = 0; const std::pair<V, double> core[3] = {{{0, 0.2, 0}, 0.15}, {{0, 0.02, -0.01}, 0.14}, {{0, -0.18, 0.01}, 0.13}}; V c[3];
+  for (int k = 0; k < 3; k++) toWorld(core[k].first, c[k]);
+  for (int pass = 0; pass < (push ? 5 : 1); pass++) { worst = 0;
+    for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) { Bent &A = BENT[i], &B = BENT[j]; if (A.off || B.off) continue;
+      for (int p = 0; p < 4; p++) { const bool la = p & 1, lb = p & 2; const V a0 = la ? A.el : A.root, a1 = la ? A.wr : A.el, b0 = lb ? B.el : B.root, b1 = lb ? B.wr : B.el;
+        double s, t; nearest(a0, a1, b0, b1, s, t); V n = a0.clone().lerp(a1, s).sub(b0.clone().lerp(b1, t)); const double D = n.length(),
+          over = (la ? A.lo : A.up) + (lb ? B.lo : B.up) - D; if (over <= 0 || D < 1e-5) continue;
+        if (!(la && lb && s > 0.93 && t > 0.93 && !A.free && !B.free)) worst = std::max(worst, over);   // two hands may hold the same place
+        if (!push) continue; n.divideScalar(D);
+        auto move = [&](Bent& X, bool low, double u, double sign) { V el = X.el.clone(); if (low && X.free) X.wr.addScaledVector(n, sign * over * 0.6 * u);
+          setElbow(X, el.addScaledVector(n, sign * over * (low ? 1.5 - u : 0.5 + u))); }; move(A, la, s, 1); move(B, lb, t, -1); } }
+    for (int i = 0; i < 4; i++) { Bent& A = BENT[i]; if (A.off) continue; for (int k = 0; k < 3; k++) { const V ab = A.wr.clone().sub(A.el);
+      const double s = clamp(c[k].clone().sub(A.el).dot(ab) / std::max(ab.lengthSq(), 1e-9), 0, 1); V n = A.el.clone().addScaledVector(ab, s).sub(c[k]);
+        const double D = n.length(),
+        over = core[k].second + A.lo - D; if (over <= 0 || D < 1e-5) continue; if (s < 0.9) worst = std::max(worst, over); if (!push) continue; n.divideScalar(D);
+      if (A.free) A.wr.addScaledVector(n, over * s); setElbow(A, A.el.clone().addScaledVector(n, over * (1.4 - s))); } }
+    if (worst < 1e-3) break; }
+  return worst;
+}
 void updateBody(double dt, double t) {
   const V bX = V{1, 0, 0}.applyQuaternion(P.q), bY = V{0, 1, 0}.applyQuaternion(P.q), bZ = V{0, 0, 1}.applyQuaternion(P.q);
     const double walk = P.mode == Mode::Ground ? clamp(hypot(P.v.x, P.v.z) / 2.5, 0, 1) : 0;
-  V a, b, r2, tgt, pn, tmp; trunkN->pos = P.x; trunkN->q = P.q; toWorld(COLL[0].o, headN->pos); headN->q = camQ; const double gy = groundProbe(P.x).y;
+  V a, b, r2, tgt, pn, tmp; trunkN->pos = P.x; trunkN->q = P.q;
+    if (P.twist != 0) { Q half; half.setFromAxisAngle(Yax, P.twist * 0.5); trunkN->q.multiply(half); } toWorld(COLL[0].o, headN->pos); headN->q = camQ;
+      const double gy = groundProbe(P.x).y;
     const bool playing = screenName == "game" && S.help;
   for (int i = 0; i < 4; i++) {
     Limb& l = LIMBS[i]; auto& g = P.grips[i]; double curl; V palm; limbRoot(i, r2);
@@ -91,7 +122,15 @@ void updateBody(double dt, double t) {
       dir.divideScalar(d ? d : 1), tmp = dir;
     V hint = l.arm ? bY.clone().negate().addScaledVector(bX, l.side * 0.7).addScaledVector(bZ, 0.3) : bZ.clone().negate().addScaledVector(bY, -0.2).addScaledVector(bX,
         l.side * 0.3); hint.addScaledVector(dir, -hint.dot(dir)).normalize();
-    V el = r2.clone().addScaledVector(dd, 0.5).addScaledVector(hint, sqrt(std::max(0.0, VL * VL / 4 - d * d / 4))), wr = l.vis.clone().addScaledVector(dir, -0.02);
+    // the elbow goes on from where it was, so one that was pushed aside eases back
+    V& was = bendWas[i]; if (was.lengthSq() > 0.5) hint = was.clone().lerp(hint, std::min(1.0, dt * 9)); Bent& B = BENT[i]; B.root = r2; B.wr = l.vis; B.dir = dir; B.palm = palm;
+    B.len = VL; B.side = hint; B.free = !g; B.off = P.lost[i]; B.up = l.arm ? 0.046 : 0.065; B.lo = l.arm ? 0.038 : 0.05;
+    setElbow(B, r2.clone().addScaledVector(dd, 0.5).add(hint));
+  }
+  limbOverlap = partLimbs(FAULT != Fault::GhostLimbs);
+  for (int i = 0; i < 4; i++) {
+    Limb& l = LIMBS[i]; auto& g = P.grips[i]; Bent& B = BENT[i]; bendWas[i] = B.side; r2 = B.root; if (B.free) l.vis = B.wr; const V palm = B.palm, el = B.el;
+    V dir = B.wr.clone().sub(r2).normalize(); const V wr = B.wr.clone().addScaledVector(dir, -0.02);
       placeCyl(LB[i].upN, r2, el, l.arm ? 0.046 : 0.065); placeCyl(LB[i].lo, el, wr, l.arm ? 0.038 : 0.05);
     // the eye is never inside the body: a part that comes right up against it is not drawn, as the eye could not see it anyway
     auto away = [&](const V& p, const V& q) { V ab = q.clone().sub(p), ap = camPos.clone().sub(p);

@@ -24,13 +24,17 @@ struct Player {
   Mode mode = Mode::Ground, lastMode = Mode::Ground;
   bool grounded = false, onBranch = false, inWater = false, stamInf = true;
   double headDepth = -1; K waterKind = K::None, lastImpactKind = K::None;
+  V cling; Seg* clingOn = nullptr;   // which side of the wood the hands and feet are planted on, while climbing
   double stam = 1, oxy = 1, slipT = 0, downT = 0, impact = 0, airT = 0, phase = 0, climbPhase = 0, fov = 78, landDip = 0, wet = 0;
+  double core = 38, skinAir = 26, skinWater = 26, airRho = 1.17;   // the body's own warmth, and the air and water against its skin: deg C, kg/m3
   double coyote = 0, jumpBuf = 0;   // a jump still counts just after stepping off an edge, or just before landing
   Seg* mountSeg = nullptr; V mountAt, mountSide; double mountT = 0; bool mountOver = false;
   double vineStretch = 0; bool onLeaves = false, tumbling = false;
+  bool crouched = false; double low = 0;                            // crouching: asked for (it stays until asked again), and how far down the body is
+  double twist = 0, lean = 0, turnT = 0; bool unwind = false; int leanArm = -1;   // the chest turned on the hips, and a shoulder pushed out, toward what one hand reaches
   double legs = 1, effort = 1, knock = 0, hidden = 0; double arm[4] = {1, 1, 1, 1}; bool lost[4]{};   // what wounds leave of each limb (vital.h); hidden: 1 = unseen in a bush
   V lastEnd, twRef{0, 0, 1}, pivot;
-  double swingAmp = 0, eyePen = 0, eyePenMax = 0, spinPeak = 0; int hands = 0, feet = 0;
+  double swingAmp = 0, eyePen = 0, eyePenMax = 0, eyeNear = 9, eyeNearMin = 9, spinPeak = 0; int hands = 0, feet = 0;
 };
 extern Player P;
 struct Input {
@@ -46,7 +50,8 @@ struct SpawnGrip { int limb; Seg* seg; double t; };
 extern V head, camF, camR, camU, camPos; extern Q camQ; extern double smSpeed;
 int nGrips();
 V& toWorld(const V& o, V& out);
-V& limbRoot(int i, V& out);
+V& limbRoot(int i, V& out); void nearest(const V& a, const V& b, const V& c, const V& d, double& s, double& t);
+constexpr double CROUCH = 0.10;   // how far down a crouch goes, m: hips at 72% of standing height (r-body: 70 to 75%)
 V& anchorOf(const Grip& g, const V& root, V& o);
 V& gripNormal(const Grip& g, const V& root, V& o);
 OGrip findGrab(int i, bool assist, const V* nearP = nullptr);

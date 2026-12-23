@@ -15,6 +15,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string name);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, int f);
@@ -61,14 +62,13 @@ function Attach($process) {   # wait for its window
 }
 function Open-Launcher { Attach (Start-Process "$root\dist\Uncivilized.exe" -PassThru) }
 
-# The terminal command: both names must reach the game's own starter, whatever folder they are run from, and report whether the program is current. Nothing is started.
-$shims = Join-Path $env:TEMP "uncivilized-shims-$PID"; & "$root\install-command.ps1" -Dir $shims
-foreach ($n in 'uncivilized', 'monkey') {
-  $said = & cmd /c "cd /d %TEMP% && `"$shims\$n.cmd`" -Check" 2>&1 | Out-String
-  Check "the command `"$n`" reaches the game's starter ($($said.Trim()))" ($said -match 'up to date|needs a rebuild')
-}
-$old = Join-Path $shims 'old.cmd'; Set-Content $old "@call `"$root\monkey.cmd`" %*" -Encoding ascii   # what an earlier install left behind
-Check 'a command installed before the rename still works' ((& cmd /c "`"$old`" -Check" 2>&1 | Out-String) -match 'up to date|needs a rebuild')
+# The terminal command must reach the game's own starter, whatever folder it is run from, and report whether the program is current. Nothing is started.
+$shims = Join-Path $env:TEMP "uncivilized-shims-$PID"; New-Item -ItemType Directory -Force $shims | Out-Null
+Set-Content "$shims\monkey.cmd" "@call `"$root\monkey.cmd`" %*" -Encoding ascii   # what an install under the old name left behind
+& "$root\install-command.ps1" -Dir $shims
+$said = & cmd /c "cd /d %TEMP% && `"$shims\uncivilized.cmd`" -Check" 2>&1 | Out-String
+Check "the command `"uncivilized`" reaches the game's starter ($($said.Trim()))" ($said -match 'up to date|needs a rebuild')
+Check 'the launcher for the old name "monkey" is removed on install' (-not (Test-Path "$shims\monkey.cmd"))
 Remove-Item $shims -Recurse -Force -ErrorAction SilentlyContinue
 function Find($name) {   # the control, not the words next to it
   $all = $script:w.FindAll($T::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)))
@@ -117,6 +117,14 @@ try {
   $sync = Pattern (Find 'V-sync') Toggle
   $sync.Toggle(); Check 'a switch is saved at once' ((Setting vsync) -eq '0'); $sync.Toggle(); Check 'and turned back' ((Setting vsync) -eq '1')
   (Pattern (Find 'Low') SelectionItem).Select(); Check 'a choice is saved at once' ((Setting quality) -eq 'low')
+
+  # Keyboard focus, and its highlight, must not linger once the player presses somewhere else. The press is made inside the launcher (its test-only message raises the same
+  # event as a real press), because Windows ignores a posted mouse message unless the real pointer is over the window, and this test never uses the real pointer.
+  $vol = Find 'Volume'; $vol.SetFocus(); Start-Sleep -Milliseconds 300; $had = $vol.Current.HasKeyboardFocus
+  $wr = New-Object Win+RECT; [Win]::GetWindowRect($h, [ref]$wr) | Out-Null; $at = [IntPtr]((([int](($wr.B - $wr.T) * 0.14)) -shl 16) -bor [int](($wr.R - $wr.L) * 0.3))
+  [Win]::PostMessage($h, [Win]::RegisterWindowMessage('Uncivilized.Test.Press'), [IntPtr]0, $at) | Out-Null
+  for ($i = 0; $i -lt 15 -and (Find 'Volume').Current.HasKeyboardFocus; $i++) { Start-Sleep -Milliseconds 200 }   # give a cold start time to answer
+  Check 'a control can take keyboard focus' $had; Check 'pressing on empty space lets go of keyboard focus' (-not (Find 'Volume').Current.HasKeyboardFocus)
 
   if ($Mouse) {
     [Win]::Target = $h; $move.Move(60, 60); [Win]::Front($h); Start-Sleep -Milliseconds 300
